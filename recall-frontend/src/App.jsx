@@ -1,27 +1,22 @@
 import { useState, useRef, useEffect } from 'react';
-import { Mic, Search, Folder, FolderOpen, FileText, FileImage, File, X, Sparkles, ServerCrash } from 'lucide-react';
+import { Mic, Search, FolderOpen, FileText, FileImage, File, X, Sparkles, ServerCrash, Eye, AlignLeft } from 'lucide-react';
 
 const API_BASE = 'http://localhost:8000';
 
 function App() {
-  const [view, setView] = useState('home'); // 'home' or 'search'
+  const [view, setView] = useState('home');
   const [folderPath, setFolderPath] = useState('');
-  
-  // Home View State
+
   const [isIndexing, setIsIndexing] = useState(false);
-  const [indexStatus, setIndexStatus] = useState(''); // 'indexing', 'done', 'error'
-  
-  // Search View State
+  const [indexStatus, setIndexStatus] = useState('');
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchMode, setSearchMode] = useState('text'); // 'text' or 'smart'
+  const [searchMode, setSearchMode] = useState('text');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [searchError, setSearchError] = useState('');
-  
-  // Preview State
-  const [selectedResult, setSelectedResult] = useState(null);
 
-  // Web Speech API
+  const [selectedResult, setSelectedResult] = useState(null);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef(null);
 
@@ -31,165 +26,195 @@ function App() {
       recognitionRef.current = new SpeechRecognition();
       recognitionRef.current.continuous = false;
       recognitionRef.current.interimResults = false;
-
-      recognitionRef.current.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        setSearchQuery(transcript);
+      recognitionRef.current.lang = 'en-IN';
+      recognitionRef.current.onresult = (e) => {
+        setSearchQuery(e.results[0][0].transcript);
         setIsListening(false);
       };
-
-      recognitionRef.current.onerror = () => {
-        setIsListening(false);
-      };
-      
-      recognitionRef.current.onend = () => {
-        setIsListening(false);
-      };
+      recognitionRef.current.onerror = () => setIsListening(false);
+      recognitionRef.current.onend = () => setIsListening(false);
     }
   }, []);
 
   const handleMicClick = () => {
-    if (!recognitionRef.current) {
-      alert("Web Speech API is not supported in this browser.");
-      return;
-    }
-    if (isListening) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-    } else {
-      recognitionRef.current.start();
-      setIsListening(true);
-    }
+    if (!recognitionRef.current) { alert('Voice not supported in this browser.'); return; }
+    if (isListening) { recognitionRef.current.stop(); setIsListening(false); }
+    else { recognitionRef.current.start(); setIsListening(true); }
   };
 
   const pickFolder = async () => {
     try {
-      const res = await fetch(`${API_BASE}/pick-folder`);
-      if (!res.ok) throw new Error('Failed to pick folder');
+      const res = await fetch(`${API_BASE}/pick_folder`);
+      if (!res.ok) throw new Error();
       const data = await res.json();
-      if (data.folder_path) {
-        setFolderPath(data.folder_path);
-        setIndexStatus('');
-      }
-    } catch (err) {
-      console.error(err);
-      alert('Error selecting folder. Ensure backend is running.');
-    }
+      if (data.folder_path) { setFolderPath(data.folder_path); setIndexStatus(''); }
+    } catch { alert('Error selecting folder. Ensure backend is running.'); }
   };
 
   const indexFolder = async () => {
     if (!folderPath) return;
-    setIsIndexing(true);
-    setIndexStatus('indexing');
+    setIsIndexing(true); setIndexStatus('indexing');
     try {
       const res = await fetch(`${API_BASE}/index_files`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ folder_path: folderPath }),
       });
-      if (!res.ok) throw new Error('Indexing failed');
+      if (!res.ok) throw new Error();
       setIndexStatus('done');
-    } catch (err) {
-      console.error(err);
-      setIndexStatus('error');
-    } finally {
-      setIsIndexing(false);
-    }
+    } catch { setIndexStatus('error'); }
+    finally { setIsIndexing(false); }
   };
 
   const performSearch = async (e) => {
     if (e) e.preventDefault();
     if (!searchQuery.trim()) return;
-    
+
     setIsSearching(true);
     setSearchError('');
     setSearchResults([]);
-    
+
     try {
-      let url = '';
       if (searchMode === 'text') {
-        url = `${API_BASE}/ocr_search?qry=${encodeURIComponent(searchQuery)}`;
+        const res = await fetch(`${API_BASE}/ocr_search?qry=${encodeURIComponent(searchQuery)}`);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        // text search — tag every result as 'text'
+        const normalized = (data || []).map(i => ({
+          path: i.file_path,
+          filename: i.file_path.split('/').pop(),
+          matchType: 'text',
+        }));
+        setTimeout(() => setSearchResults(normalized), 50);
+
       } else {
-        url = `${API_BASE}/full_search?qry=${encodeURIComponent(searchQuery)}&folder_path=${encodeURIComponent(folderPath)}`;
+        const res = await fetch(`${API_BASE}/full_search?qry=${encodeURIComponent(searchQuery)}&folder_path=${encodeURIComponent(folderPath)}`);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+
+        const clipPaths = new Set(data.clip_path || []);
+        const ocrPaths = new Set(data.ocr_path || []);
+        const allPaths = new Set([...clipPaths, ...ocrPaths]);
+
+        // merge into one list, tag each with its match type
+        const normalized = [...allPaths].map(p => ({
+          path: p,
+          filename: p.split('/').pop(),
+          matchType: clipPaths.has(p) && ocrPaths.has(p) ? 'both' : clipPaths.has(p) ? 'visual' : 'text',
+        }));
+
+        // sort: both > visual > text
+        const order = { both: 0, visual: 1, text: 2 };
+        normalized.sort((a, b) => order[a.matchType] - order[b.matchType]);
+
+        setTimeout(() => setSearchResults(normalized), 50);
       }
-      
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Search request failed');
-      
-      const data = await res.json();
-      setTimeout(() => setSearchResults(data || []), 50); // Small delay for snappy fade-in
-    } catch (err) {
-      console.error(err);
-      setSearchError('Error performing search. Check terminal for backend issues.');
-    } finally {
-      setIsSearching(false);
-    }
+    } catch { setSearchError('Search failed. Check terminal for backend issues.'); }
+    finally { setIsSearching(false); }
   };
 
   const getFileIcon = (filename) => {
+    if (!filename) return <File className="w-6 h-6 text-[#e8e8e8]/40" />;
     const ext = filename.split('.').pop().toLowerCase();
-    if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
-      return <FileImage className="w-6 h-6 text-foreground/70" />;
-    }
-    if (['txt', 'md', 'pdf', 'csv', 'json'].includes(ext)) {
-      return <FileText className="w-6 h-6 text-foreground/70" />;
-    }
-    return <File className="w-6 h-6 text-foreground/70" />;
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'tiff', 'bmp'].includes(ext)) return <FileImage className="w-6 h-6 text-[#e8e8e8]/40" />;
+    if (['txt', 'md', 'pdf', 'csv', 'json'].includes(ext)) return <FileText className="w-6 h-6 text-[#e8e8e8]/40" />;
+    return <File className="w-6 h-6 text-[#e8e8e8]/40" />;
   };
 
-  const isImage = (filename) => {
-    if(!filename) return false;
-    const ext = filename.split('.').pop().toLowerCase();
-    return ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+  const isImageFile = (filename) => {
+    if (!filename) return false;
+    return ['png', 'jpg', 'jpeg', 'webp', 'gif', 'tiff', 'bmp'].includes(filename.split('.').pop().toLowerCase());
+  };
+
+  // tag config per match type
+  const matchTag = {
+    visual: { label: 'Visual', icon: <Eye className="w-2.5 h-2.5" />, style: 'bg-[#f59e0b]/15 text-[#f59e0b] border-[#f59e0b]/30' },
+    text:   { label: 'Text',   icon: <AlignLeft className="w-2.5 h-2.5" />, style: 'bg-[#e8e8e8]/8 text-[#e8e8e8]/50 border-[#e8e8e8]/15' },
+    both:   { label: 'Both',   icon: <Sparkles className="w-2.5 h-2.5" />, style: 'bg-[#f59e0b]/20 text-[#f59e0b] border-[#f59e0b]/40' },
+  };
+
+  const ResultCard = ({ result }) => {
+    const tag = matchTag[result.matchType];
+    return (
+      <div
+        onClick={() => setSelectedResult(result)}
+        className="group bg-[#1a1a1a] border border-[#2a2a2a] hover:border-[#f59e0b]/40 cursor-pointer flex flex-col h-44 transition-all duration-[120ms] overflow-hidden relative"
+      >
+        {/* match tag — top left corner */}
+        {result.matchType && (
+          <div className={`absolute top-2 left-2 z-10 flex items-center gap-1 px-1.5 py-0.5 border text-[10px] font-mono uppercase tracking-wider ${tag.style}`}>
+            {tag.icon}
+            {tag.label}
+          </div>
+        )}
+
+        <div className="flex-1 flex items-center justify-center bg-[#151515] p-4">
+          {isImageFile(result.filename) ? (
+            <img
+              src={`${API_BASE}/file?path=${encodeURIComponent(result.path)}`}
+              alt={result.filename}
+              className="max-h-full max-w-full object-contain"
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+          ) : (
+            <div className="flex items-center justify-center w-full h-full">
+              {getFileIcon(result.filename)}
+            </div>
+          )}
+        </div>
+
+        <div className="p-2.5 border-t border-[#2a2a2a] group-hover:bg-[#f59e0b]/5 transition-colors duration-[120ms]">
+          <p className="text-xs font-mono truncate text-[#e8e8e8]/70" title={result.filename}>
+            {result.filename}
+          </p>
+        </div>
+      </div>
+    );
   };
 
   return (
-    <div className="min-h-screen bg-[#111111] text-[#e8e8e8] font-sans selection:bg-accent/30 selection:text-accent flex flex-col items-center">
-      {/* Home View */}
+    <div className="min-h-screen bg-[#111111] text-[#e8e8e8] font-sans flex flex-col items-center">
+
+      {/* ── HOME ── */}
       {view === 'home' && (
-        <div className="w-full max-w-2xl px-6 pt-16 animate-in fade-in duration-150">
+        <div className="w-full max-w-2xl px-6 pt-16" style={{ animation: 'fadeIn 0.15s ease' }}>
           <div className="mb-16">
-            <h1 className="text-xl font-medium tracking-tight text-foreground/90">Recall</h1>
-            <p className="text-sm text-foreground/50 mt-1">Local visual and semantic file search</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-[#e8e8e8]">Recall</h1>
+            <p className="text-sm text-[#e8e8e8]/40 mt-1">Find anything in your files — instantly.</p>
           </div>
-          
+
           <div className="flex flex-col items-start gap-6">
-            <button 
+            <button
               onClick={pickFolder}
-              className="group flex items-center gap-3 px-5 py-3 bg-[#1a1a1a] hover:bg-[#222222] border border-[#2a2a2a] rounded-none transition-colors duration-150"
+              className="flex items-center gap-3 px-5 py-3 bg-[#1a1a1a] hover:bg-[#222222] border border-[#2a2a2a] transition-colors duration-[120ms]"
             >
-              <FolderOpen className="w-5 h-5 text-accent" />
-              <span className="font-medium">Select Folder</span>
+              <FolderOpen className="w-5 h-5 text-[#f59e0b]" />
+              <span className="font-medium text-sm">Select Folder</span>
             </button>
-            
+
             {folderPath && (
-              <div className="w-full animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="font-mono text-xs text-foreground/60 bg-[#1a1a1a] p-3 border border-[#2a2a2a] break-all">
+              <div className="w-full" style={{ animation: 'fadeSlideIn 0.15s ease' }}>
+                <div className="font-mono text-xs text-[#e8e8e8]/50 bg-[#1a1a1a] p-3 border border-[#2a2a2a] break-all">
                   {folderPath}
                 </div>
-                
                 <div className="flex items-center gap-4 mt-8">
-                  <button 
+                  <button
                     onClick={indexFolder}
                     disabled={isIndexing}
-                    className="flex items-center gap-2 px-6 py-2.5 bg-accent hover:bg-amber-400 text-[#111111] font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150"
+                    className="flex items-center gap-2 px-6 py-2.5 bg-[#f59e0b] hover:bg-amber-400 text-[#111111] font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-[120ms]"
                   >
-                    {isIndexing ? 'Indexing... please wait' : indexStatus === 'done' ? 'Done' : 'Index Folder'}
+                    {isIndexing ? 'Indexing... please wait' : indexStatus === 'done' ? '✓ Done' : 'Index Folder'}
                   </button>
-                  
-                  <button 
-                    onClick={() => {
-                        setView('search');
-                        // if we already have a folder, they probably want to search it
-                    }}
-                    className="px-6 py-2.5 bg-transparent border border-accent text-accent hover:bg-accent/10 transition-colors duration-150 font-medium"
+                  <button
+                    onClick={() => setView('search')}
+                    className="px-6 py-2.5 bg-transparent border border-[#f59e0b] text-[#f59e0b] hover:bg-[#f59e0b]/10 transition-colors duration-[120ms] font-medium text-sm"
                   >
-                    Go to Search
+                    Go to Search →
                   </button>
                 </div>
                 {indexStatus === 'error' && (
                   <p className="text-red-400 text-sm mt-3 flex items-center gap-2">
-                    <ServerCrash className="w-4 h-4" /> Indexing failed. Check logs.
+                    <ServerCrash className="w-4 h-4" /> Indexing failed. Check backend logs.
                   </p>
                 )}
               </div>
@@ -198,27 +223,28 @@ function App() {
         </div>
       )}
 
-      {/* Search View */}
+      {/* ── SEARCH ── */}
       {view === 'search' && (
-        <div className="w-full max-w-4xl px-6 pt-12 pb-24 flex flex-col h-screen overflow-hidden animate-in fade-in duration-150">
-          {/* Header */}
+        <div
+          className="w-full max-w-4xl px-6 pt-12 pb-24 flex flex-col"
+          style={{ height: '100vh', animation: 'fadeIn 0.15s ease' }}
+        >
           <div className="flex items-center justify-between mb-12 shrink-0">
-            <button 
+            <button
               onClick={() => setView('home')}
-              className="text-foreground/50 hover:text-foreground text-sm font-medium transition-colors duration-150"
+              className="text-[#e8e8e8]/40 hover:text-[#e8e8e8] text-sm transition-colors duration-[120ms]"
             >
               ← Back
             </button>
-            <div className="font-mono text-xs text-foreground/40 hidden sm:block">
+            <div className="font-mono text-xs text-[#e8e8e8]/30 hidden sm:block truncate max-w-xs">
               {folderPath}
             </div>
           </div>
-          
-          {/* Search Bar */}
-          <div className="w-full max-w-2xl mx-auto shrink-0 z-10">
+
+          <div className="w-full max-w-2xl mx-auto shrink-0">
             <form onSubmit={performSearch} className="relative group">
               <div className="absolute left-4 top-1/2 -translate-y-1/2">
-                <Search className="w-5 h-5 text-foreground/40 group-focus-within:text-accent transition-colors duration-150" />
+                <Search className="w-5 h-5 text-[#e8e8e8]/30 group-focus-within:text-[#f59e0b] transition-colors duration-[120ms]" />
               </div>
               <input
                 type="text"
@@ -226,124 +252,84 @@ function App() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="What are you looking for?"
-                className="w-full bg-[#1a1a1a] text-foreground border border-[#2a2a2a] focus:border-accent outline-none py-4 pl-12 pr-14 text-lg placeholder:text-foreground/30 transition-colors duration-150"
+                className="w-full bg-[#1a1a1a] text-[#e8e8e8] border border-[#2a2a2a] focus:border-[#f59e0b] outline-none py-4 pl-12 pr-14 text-lg placeholder:text-[#e8e8e8]/20 transition-colors duration-[120ms]"
               />
               <button
                 type="button"
                 onClick={handleMicClick}
-                className={`absolute right-4 top-1/2 -translate-y-1/2 p-1.5 transition-colors duration-150 ${
-                  isListening ? 'text-accent animate-pulse' : 'text-foreground/40 hover:text-foreground'
-                }`}
-                title="Voice Search"
+                className={`absolute right-4 top-1/2 -translate-y-1/2 p-1.5 transition-colors duration-[120ms] ${isListening ? 'text-[#f59e0b]' : 'text-[#e8e8e8]/30 hover:text-[#e8e8e8]'}`}
               >
-                <Mic className="w-5 h-5" />
+                <Mic className={`w-5 h-5 ${isListening ? 'animate-pulse' : ''}`} />
               </button>
             </form>
-            
-            {/* Toggle Switch */}
-            <div className="flex items-center justify-center gap-0 mt-6 font-mono text-xs tracking-wider uppercase">
+
+            <div className="flex items-center justify-center mt-6 font-mono text-xs tracking-wider uppercase">
               <button
                 onClick={() => setSearchMode('text')}
-                className={`px-4 py-2 transition-colors duration-150 border border-[#2a2a2a] ${
-                  searchMode === 'text' 
-                    ? 'bg-accent/10 border-accent/30 text-accent' 
-                    : 'bg-[#1a1a1a] text-foreground/40 hover:text-foreground'
-                }`}
+                className={`px-5 py-2 border transition-colors duration-[120ms] ${searchMode === 'text' ? 'bg-[#f59e0b]/10 border-[#f59e0b]/40 text-[#f59e0b]' : 'bg-[#1a1a1a] border-[#2a2a2a] text-[#e8e8e8]/30 hover:text-[#e8e8e8]'}`}
               >
                 Text Search
               </button>
               <button
                 onClick={() => setSearchMode('smart')}
-                className={`px-4 py-2 transition-colors duration-150 border border-[#2a2a2a] border-l-0 ${
-                  searchMode === 'smart' 
-                    ? 'bg-accent/10 border-accent/30 text-accent flex items-center gap-1.5' 
-                    : 'bg-[#1a1a1a] text-foreground/40 hover:text-foreground flex items-center gap-1.5'
-                }`}
-                title="Requires folder path to be set"
+                className={`px-5 py-2 border border-l-0 transition-colors duration-[120ms] flex items-center gap-1.5 ${searchMode === 'smart' ? 'bg-[#f59e0b]/10 border-[#f59e0b]/40 text-[#f59e0b]' : 'bg-[#1a1a1a] border-[#2a2a2a] text-[#e8e8e8]/30 hover:text-[#e8e8e8]'}`}
               >
                 <Sparkles className="w-3 h-3" />
                 Smart Search
               </button>
             </div>
           </div>
-          
-          {/* Results Area */}
-          <div className="flex-1 mt-12 overflow-y-auto no-scrollbar">
+
+          <div className="flex-1 mt-12 overflow-y-auto" style={{ scrollbarWidth: 'none' }}>
             {isSearching ? (
               <div className="flex items-center justify-center h-40">
-                <div className="text-foreground/50 flex items-center gap-3 pulse font-mono text-sm">
-                  <div className="w-2 h-2 bg-accent rounded-full animate-bounce" style={{animationDuration: '0.5s'}}></div>
+                <div className="text-[#e8e8e8]/40 flex items-center gap-3 font-mono text-sm">
+                  <div className="w-1.5 h-1.5 bg-[#f59e0b] rounded-full" style={{ animation: 'bounce 0.5s infinite' }} />
                   Searching...
                 </div>
               </div>
+
             ) : searchError ? (
-              <div className="text-center text-red-400 mt-10">
-                {searchError}
-              </div>
+              <div className="text-center text-red-400 mt-10 text-sm font-mono">{searchError}</div>
+
             ) : searchResults.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pb-8 animate-in fade-in duration-150">
-                {searchResults.map((result, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => setSelectedResult(result)}
-                    className="group bg-[#1a1a1a] border border-[#2a2a2a] hover:border-accent/40 cursor-pointer flex flex-col h-48 transition-all duration-150 relative overflow-hidden"
-                  >
-                    <div className="flex-1 flex items-center justify-center bg-[#151515] p-4">
-                      {isImage(result.filename) && result.thumbnail ? (
-                        <img 
-                          src={`data:image/jpeg;base64,${result.thumbnail}`} 
-                          alt={result.filename} 
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      ) : (
-                        getFileIcon(result.filename)
-                      )}
-                    </div>
-                    <div className="p-3 border-t border-[#2a2a2a] group-hover:bg-accent/5 transition-colors duration-150">
-                      <p className="text-xs font-mono truncate" title={result.filename}>
-                        {result.filename}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pb-8" style={{ animation: 'fadeIn 0.15s ease' }}>
+                {searchResults.map((result, idx) => <ResultCard key={idx} result={result} />)}
               </div>
+
             ) : searchQuery && !isSearching ? (
-              <div className="text-center text-foreground/40 mt-20 font-mono text-sm">
-                No results found.
-              </div>
+              <div className="text-center text-[#e8e8e8]/30 mt-20 font-mono text-sm">No results found.</div>
             ) : null}
           </div>
         </div>
       )}
 
-      {/* Preview Overlay */}
+      {/* ── PREVIEW ── */}
       {selectedResult && (
-        <div className="fixed inset-0 z-50 bg-[#111111]/95 backdrop-blur-sm flex items-center justify-center animate-in fade-in duration-150">
-          <button 
+        <div
+          className="fixed inset-0 z-50 bg-[#111111]/96 flex items-center justify-center"
+          style={{ animation: 'fadeIn 0.15s ease' }}
+        >
+          <button
             onClick={() => setSelectedResult(null)}
-            className="absolute top-6 right-6 p-2 text-foreground/50 hover:text-foreground transition-colors duration-150"
+            className="absolute top-6 right-6 p-2 text-[#e8e8e8]/40 hover:text-[#e8e8e8] transition-colors duration-[120ms]"
           >
             <X className="w-6 h-6" />
           </button>
-          
-          <div className="w-full max-w-5xl h-[80vh] flex flex-col p-6">
-            <div className="font-mono text-xs text-accent mb-6 bg-accent/10 py-2 px-4 border border-accent/20 inline-block self-start break-all">
-              {selectedResult.path || selectedResult.filename}
+          <div className="w-full max-w-4xl px-6 flex flex-col" style={{ height: '80vh' }}>
+            <div className="font-mono text-xs text-[#f59e0b] mb-6 bg-[#f59e0b]/10 py-2 px-4 border border-[#f59e0b]/20 self-start break-all">
+              {selectedResult.path}
             </div>
-            
-            <div className="flex-1 border border-[#2a2a2a] bg-[#151515] flex items-center justify-center p-8 overflow-hidden relative">
-              {isImage(selectedResult.filename) ? (
-                 selectedResult.thumbnail ? (
-                  <img 
-                    src={`data:image/jpeg;base64,${selectedResult.thumbnail}`} 
-                    alt={selectedResult.filename} 
-                    className="max-h-full max-w-full object-contain"
-                  />
-                 ) : (
-                   <span className="text-foreground/40 font-mono text-sm">(Full Image Path Available Above)</span>
-                 )
+            <div className="flex-1 border border-[#2a2a2a] bg-[#151515] flex items-center justify-center p-8 overflow-hidden">
+              {isImageFile(selectedResult.filename) ? (
+                <img
+                  src={`${API_BASE}/file?path=${encodeURIComponent(selectedResult.path)}`}
+                  alt={selectedResult.filename}
+                  className="max-h-full max-w-full object-contain"
+                  onError={(e) => { e.target.style.display = 'none'; }}
+                />
               ) : (
-                <div className="flex flex-col items-center gap-4 text-foreground/40">
+                <div className="flex flex-col items-center gap-4 text-[#e8e8e8]/30">
                   {getFileIcon(selectedResult.filename)}
                   <span className="font-mono text-xs">Preview not available for this file type</span>
                 </div>
@@ -352,6 +338,14 @@ function App() {
           </div>
         </div>
       )}
+
+      <style>{`
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+        *::-webkit-scrollbar { display: none; }
+        * { -ms-overflow-style: none; scrollbar-width: none; }
+      `}</style>
     </div>
   );
 }
