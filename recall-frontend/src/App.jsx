@@ -59,7 +59,7 @@ function App() {
       try {
         activeRecognitionRef.current?.abort?.();
       } catch {
-        /* ignore */
+        
       }
       activeRecognitionRef.current = null;
       mediaStreamRef.current?.getTracks?.().forEach((t) => t.stop());
@@ -169,7 +169,7 @@ function App() {
     try {
       activeRecognitionRef.current?.abort?.();
     } catch {
-      /* ignore */
+      
     }
     activeRecognitionRef.current = null;
 
@@ -248,7 +248,7 @@ function App() {
       try {
         activeRecognitionRef.current.stop();
       } catch {
-        /* ignore */
+        
       }
       return;
     }
@@ -369,6 +369,11 @@ function App() {
     );
   };
 
+  const isPdfFile = (filename) => {
+    if (!filename) return false;
+    return filename.split('.').pop().toLowerCase() === 'pdf';
+  };
+
   const matchTag = {
     visual: {
       label: 'Visual',
@@ -425,6 +430,15 @@ function App() {
         </div>
       </div>
     );
+  };
+
+  const backToSearchMenu = () => {
+    setSelectedResult(null);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError('');
+    setIsSearching(false);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
   };
 
   const showSearchHero =
@@ -511,9 +525,9 @@ function App() {
 
           <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
             {[
-              { icon: FolderOpen, title: 'Select', desc: 'Point Recall at any folder on disk.' },
-              { icon: Upload, title: 'Index', desc: 'OCR and embeddings run in the background.' },
-              { icon: Zap, title: 'Instant search', desc: 'Query by words or natural descriptions.' },
+              { icon: FolderOpen, title: 'Pick folder', desc: 'Choose a folder to scan your library.' },
+              { icon: Upload, title: 'Index', desc: 'Run OCR + embeddings so search is instant.' },
+              { icon: Zap, title: 'Search', desc: 'Find files by text or visual intent.' },
             ].map(({ icon: Icon, title, desc }) => (
               <div
                 key={title}
@@ -577,7 +591,7 @@ function App() {
                         try {
                           mediaRecorderRef.current.stop();
                         } catch {
-                          /* ignore */
+                          
                         }
                         stopMediaStream();
                         mediaRecorderRef.current = null;
@@ -587,7 +601,7 @@ function App() {
                         try {
                           activeRecognitionRef.current.stop();
                         } catch {
-                          /* ignore */
+                          
                         }
                         setIsListening(false);
                         voiceBaseRef.current = '';
@@ -698,7 +712,7 @@ function App() {
                     : 'text-[#9ca3af] hover:text-white'
                 }`}
               >
-                Scan images
+                Full Scan
               </button>
               <button
                 type="button"
@@ -753,6 +767,18 @@ function App() {
           )}
 
           <div className="mt-10 min-h-0 flex-1 overflow-y-auto">
+            {!showSearchHero && !isSearching && !isListening && !isTranscribing && (searchQuery.trim() || searchResults.length > 0) && (
+              <div className="mb-6 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={backToSearchMenu}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/[0.12] bg-[#12151f] px-5 py-2.5 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-[#1a1f2e]"
+                >
+                  <Search className="h-4 w-4 text-[#007bff]" />
+                  Back to search menu
+                </button>
+              </div>
+            )}
             {isSearching ? (
               <div className="flex h-40 items-center justify-center">
                 <div className="flex items-center gap-3 font-mono text-sm text-[#9ca3af]">
@@ -772,27 +798,6 @@ function App() {
               <div className="mt-20 text-center font-mono text-sm text-[#9ca3af]/80">No results found.</div>
             ) : null}
           </div>
-
-          {showSearchHero && (
-            <div className="mx-auto mt-12 grid w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-3">
-              {[
-                { icon: Camera, title: 'Capture', desc: 'Visual search understands scenes and objects.' },
-                { icon: Upload, title: 'Upload', desc: 'Index folders once, query many times.' },
-                { icon: Zap, title: 'Instant search', desc: 'Sub-second results across your library.' },
-              ].map(({ icon: Icon, title, desc }) => (
-                <div
-                  key={title}
-                  className="rounded-xl border border-white/[0.08] bg-[rgba(16,20,32,0.4)] p-4 backdrop-blur-md"
-                >
-                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#007bff]/12 ring-1 ring-[#007bff]/20">
-                    <Icon className="h-5 w-5 text-[#007bff]" strokeWidth={1.75} />
-                  </div>
-                  <h3 className="text-sm font-bold text-white">{title}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#9ca3af]">{desc}</p>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 
@@ -823,6 +828,12 @@ function App() {
                   onError={(e) => {
                     e.target.style.display = 'none';
                   }}
+                />
+              ) : isPdfFile(selectedResult.filename) ? (
+                <iframe
+                  src={`${API_BASE}/file?path=${encodeURIComponent(selectedResult.path)}`}
+                  title={selectedResult.filename}
+                  className="h-full w-full"
                 />
               ) : (
                 <div className="flex flex-col items-center gap-4 text-[#9ca3af]">
