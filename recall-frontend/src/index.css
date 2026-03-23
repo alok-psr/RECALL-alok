@@ -1,12 +1,15 @@
 @import "tailwindcss";
 
 @theme {
-  --color-background: #111111;
-  --color-foreground: #e8e8e8;
-  --color-accent: #f59e0b;
+  --color-background: #0a0c14;
+  --color-foreground: #ffffff;
+  --color-muted: #9ca3af;
+  --color-accent: #007bff;
 }
 
 body {
+  font-family: "Inter", system-ui, sans-serif;
   background-color: var(--color-background);
   color: var(--color-foreground);
+  -webkit-font-smoothing: antialiased;
 }

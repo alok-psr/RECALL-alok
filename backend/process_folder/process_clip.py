@@ -2,7 +2,7 @@ import os
 from models.CLIP import recognize_objects
 
 SUPPORTED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp']
-
+ 
 def process_folder_clip(folder_path, query='dust'):
     results = []
 
