@@ -102,6 +102,11 @@ async def upload_files(files: List[UploadFile] = File(...)):
     return {"msg": "uploaded and indexed", "files": saved}
 
 
+@app.get('/upload_folder')
+def upload_folder():
+    return {"folder_path": UPLOAD_FOLDER}
+
+
 @app.get('/pick_folder')
 def pick_folder():
     root = tk.Tk()
