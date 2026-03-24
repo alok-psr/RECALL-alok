@@ -1,31 +1,30 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import List
-import tkinter as tk
-from fastapi.responses import FileResponse
+import platform
+import subprocess
 import tempfile
+import shutil
 import os
 
-from tkinter import filedialog
-from db.db_utils import delete_file, init_db, search_files_ocr
+from db.db_utils import delete_file, init_db, search_files_ocr, save_file
 from process_folder.process_ocr import process_folder_ocr, process_file_ocr
 from process import fullProcess
-from db.db_utils import save_file
-import shutil
 
 app = FastAPI()
 
-# allow requests from Next.js frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=["*"],  # open for hackathon — lock down in production
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-_whisper_model = None
+UPLOAD_FOLDER = "./uploads"
 
+_whisper_model = None
 
 def _get_whisper_model():
     global _whisper_model
@@ -37,24 +36,43 @@ def _get_whisper_model():
         _whisper_model = whisper.load_model("tiny")
     return _whisper_model
 
-UPLOAD_FOLDER = "./uploads"
 
+# ------ STARTUP ------
 @app.on_event("startup")
 def startup():
     init_db()
 
+
+# ------ HEALTH CHECK ------
 @app.get('/')
 async def hello():
     return {"msg": "Recall API running"}
 
-@app.get('/full_search')
-async def fullSearch(qry: str, folder_path: str):
-    try:
-        res = fullProcess(qry, folder_path)
-        return res
-    except Exception as e:
-        return {'msg': f'unable to search: {str(e)}'}
 
+# ------ FOLDER PICKER ------ 
+@app.get('/pick_folder')
+def pick_folder():
+    try:
+        if platform.system() == 'Darwin':  # Mac
+            result = subprocess.run(
+                ['osascript', '-e', 'tell app "Finder" to return POSIX path of (choose folder)'],
+                capture_output=True,
+                text=True
+            )
+            return {"folder_path": result.stdout.strip()}
+        else:  # Linux / Windows
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            folder_path = filedialog.askdirectory()
+            root.destroy()
+            return {"folder_path": folder_path}
+    except Exception as e:
+        return {"folder_path": "", "error": str(e)}
+
+
+# ------ INDEXING ------
 class IndexBody(BaseModel):
     folder_path: str
 
@@ -66,6 +84,8 @@ async def index_files(bod: IndexBody):
     except Exception as e:
         return {'msg': f"unable to index: {str(e)}"}
 
+
+# ------ SEARCH ------
 @app.get('/ocr_search')
 async def ocr_search(qry: str):
     try:
@@ -74,6 +94,22 @@ async def ocr_search(qry: str):
     except Exception as e:
         return {'msg': f"unable to search: {str(e)}"}
 
+@app.get('/full_search')
+async def full_search(qry: str, folder_path: str):
+    try:
+        res = fullProcess(qry, folder_path)
+        return res
+    except Exception as e:
+        return {'msg': f'unable to search: {str(e)}'}
+
+
+# ------ FILE SERVING ------
+@app.get('/file')
+def serve_file(path: str):
+    return FileResponse(path)
+
+
+# ------ DELETE ------
 @app.delete('/delete_ocr_record')
 async def delete_record(file_path: str):
     try:
@@ -82,55 +118,42 @@ async def delete_record(file_path: str):
     except Exception as e:
         return {'msg': f"unable to delete: {str(e)}"}
 
-# upload endpoint for mobile app ----takes files and saves the ocr result in db
+
+# ------ UPLOAD (mobile) ------
 @app.post('/upload')
 async def upload_files(files: List[UploadFile] = File(...)):
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
     saved = []
-
     for file in files:
         file_path = os.path.join(UPLOAD_FOLDER, file.filename)
         with open(file_path, "wb") as f:
             shutil.copyfileobj(file.file, f)
-
         ocr_text = process_file_ocr(file_path)
         if ocr_text:
             save_file(file_path, ocr_text)
-
         saved.append(file_path)
-
     return {"msg": "uploaded and indexed", "files": saved}
 
 
+# ------ UPLOAD FOLDER PATH ------
 @app.get('/upload_folder')
 def upload_folder():
     return {"folder_path": UPLOAD_FOLDER}
 
 
-@app.get('/pick_folder')
-def pick_folder():
-    root = tk.Tk()
-    root.withdraw()
-    folder_path = filedialog.askdirectory()
-    root.destroy()
-    return {"folder_path": folder_path}
-
-
-@app.get('/file')
-def serve_file(path: str):
-    return FileResponse(path)
-
-
+# ------ TRANSCRIBE (local whisper fallback for voice) ------
 @app.post('/transcribe')
 async def transcribe(audio: UploadFile = File(...)):
     """
-    Local speech-to-text when the browser Web Speech API cannot reach Google (VPN, DNS, firewall).
-    Requires: ffmpeg on PATH, pip package openai-whisper (first call downloads the tiny model).
+    Local speech-to-text fallback when browser Web Speech API
+    cannot reach Google (VPN, DNS, firewall, corporate network).
+    Requires: ffmpeg on PATH + pip install openai-whisper
+    First call downloads the tiny Whisper model (~75MB).
     """
     if not shutil.which("ffmpeg"):
         raise HTTPException(
             status_code=503,
-            detail="ffmpeg not found on PATH — install ffmpeg so Whisper can decode browser audio (e.g. pacman -S ffmpeg).",
+            detail="ffmpeg not found on PATH. Install it: sudo pacman -S ffmpeg (Arch) or brew install ffmpeg (Mac).",
         )
 
     raw = await audio.read()
@@ -153,11 +176,11 @@ async def transcribe(audio: UploadFile = File(...)):
             ) from None
 
         import whisper
-
         wav = whisper.load_audio(tmp_path)
         result = model.transcribe(wav, fp16=False, verbose=False)
         text = (result.get("text") or "").strip()
         return {"text": text}
+
     except HTTPException:
         raise
     except Exception as e:

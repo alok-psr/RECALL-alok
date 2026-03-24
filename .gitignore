@@ -23,6 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+**/android/
+recall-frontend/capacitor.config.json
 __pycache__/
 **/__pycache__/
 *.pyc
