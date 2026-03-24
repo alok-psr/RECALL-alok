@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 
-const API_BASE = 'http://10.171.254.130:8000';
+const API_BASE = 'http://localhost:8000';
 const isMobile = Capacitor.isNativePlatform();
 
 const glassPanel =
@@ -63,7 +63,6 @@ function App() {
       mediaStreamRef.current = null;
     };
   }, []);
-
   const voiceErrorMessage = (code) => {
     switch (code) {
       case 'not-allowed': return 'Microphone blocked — allow access in browser settings.';
