@@ -23,6 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+/test
+
 **/android/
 recall-frontend/capacitor.config.json
 __pycache__/
