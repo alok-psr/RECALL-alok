@@ -1,6 +1,6 @@
 # Recall
 
-> An offline, privacy-first universal file search engine. Find anything across your documents and images using text search, AI-powered visual recognition, and voice input — all running locally on your machine.
+> An offline, privacy-first universal file search engine. Find anything across your documents and images using text search, AI-powered visual recognition, and voice input — all running locally on your machines
 
 ---
 
