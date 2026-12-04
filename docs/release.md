@@ -59,3 +59,10 @@ flatpak run io.github.alok_psr.Recall//beta
 Use a dummy folder for the GUI test. Confirm the folder picker requests
 access only to that folder and can reopen it after restart. The beta does
 not require or request network access at runtime and defaults to text search.
+
+On Arch/Hyprland, use Rofi's application mode (`rofi -show drun`).
+If the entry does not appear after installing Flatpak, log out and back in
+so Hyprland picks up the Flatpak export paths. For a per-user install, the
+exported entry is under
+`~/.local/share/flatpak/exports/share/applications/`; changing its
+executable bit is not required.
