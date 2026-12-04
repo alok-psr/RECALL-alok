@@ -51,6 +51,17 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual(self.client.get("/library", params={**base, "category_id": 0}).json()["total"], 2)
         self.assertEqual(self.client.get(f"/file/{fid}").status_code, 200)
 
+    def test_suggestions_are_local_and_never_auto_assign(self):
+        template = self.library / "tuition-receipt.pdf"
+        file_id = self.index_file(template)
+        url = f"/file/{file_id}/category-suggestion"
+        suggestion = self.client.get(url).json()["category"]
+        self.assertEqual(suggestion["name"], "Financial")
+        blank = self.client.get("/library", params={"folder_id": self.folder_id, "category_id": 0}).json()
+        self.assertEqual(blank["total"], 1)
+        self.client.post(f"/file/{file_id}/category", json={"category_id": suggestion["id"]})
+        self.assertIsNone(self.client.get(url).json()["category"])
+
     def test_scope_and_cors(self):
         fid = self.index_file(self.root / "outside.pdf")
         self.assertEqual(self.client.post(f"/file/{fid}/category", json={"category_id": None}).status_code, 404)

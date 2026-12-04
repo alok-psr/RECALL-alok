@@ -54,6 +54,10 @@ separate dependencies and cached model weights.
   older index is backed up as `<database>.pre-revamp.bak`. Keep that file
   private; it can contain extracted text and local filenames.
 
+## Browse, organize, and revisit searches
+
+The workspace opens on your selected folder. Browse in a list or grid, and use the side preview to open files without leaving your results. Categories are local labels, not disk folders. Assign a category in the preview, or create, rename, and delete categories under **Manage categories**. Removing one returns its files to **Uncategorized**. Suggestions use a few local filename and OCR phrases and only apply if you accept. Search history keeps the last 20 successful searches on this browser and can be cleared or removed individually.
+
 ## Verification
 
 ```sh

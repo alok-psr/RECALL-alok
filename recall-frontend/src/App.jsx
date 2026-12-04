@@ -65,6 +65,7 @@ function App() {
   const requestId = useRef(0);
 
   const [selectedResult, setSelectedResult] = useState(null);
+  const [suggestion, setSuggestion] = useState(null);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState('');
@@ -318,8 +319,7 @@ function App() {
     finally { setCategoryBusy(false); }
   };
 
-  const assignCategory = async (event, file) => {
-    const id = event.target.value ? Number(event.target.value) : null;
+  const assignCategory = async (id, file) => {
     setCategoryBusy(true); setPreviewError('');
     try {
       await categoryRequest(`/file/${file.id}/category`, 'POST', { category_id: id });
@@ -504,6 +504,18 @@ function App() {
       setHistoryError('That search folder is unavailable. Choose a folder to start a new search.');
     }
   };
+
+  const previewId = selectedResult?.id;
+  const previewCategory = selectedResult?.categoryId;
+  useEffect(() => {
+    if (!previewId || previewCategory != null) return;
+    const controller = new AbortController();
+    fetch(`${API_BASE}/file/${previewId}/category-suggestion`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!controller.signal.aborted) setSuggestion({ id: previewId, category: data?.category }); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [previewId, previewCategory, categories]);
 
   const clearSearch = () => {
     requestId.current += 1;
@@ -732,11 +744,19 @@ function App() {
                 <div className="recall-preview-category">
                   <label htmlFor="recall-file-category">Category</label>
                   <select id="recall-file-category" className="recall-select" value={selectedResult.categoryId ?? ''}
-                    disabled={categoryBusy} onChange={(event) => assignCategory(event, selectedResult)}>
+                    disabled={categoryBusy} onChange={(event) => assignCategory(event.target.value ? Number(event.target.value) : null, selectedResult)}>
                     <option value="">Uncategorized</option>
                     {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
                 </div>
+                {selectedResult.categoryId == null && suggestion?.id === selectedResult.id && suggestion.category &&
+                  <div className="recall-preview-category recall-category-suggestion">
+                    <span>Suggested from local file text</span>
+                    <button type="button" className="recall-button" disabled={categoryBusy}
+                      onClick={() => assignCategory(suggestion.category.id, selectedResult)}>
+                      Apply {suggestion.category.name}
+                    </button>
+                  </div>}
                 <div className="recall-preview-actions">
                   {!isMobile && <><button className="recall-button primary" onClick={() => openResult(selectedResult)}><ArrowDownRight size={15}/> Open file</button>
                     <button className="recall-button" onClick={() => openResult(selectedResult,true)}>Show in folder</button></>}

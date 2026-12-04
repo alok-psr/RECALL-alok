@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import os
 
+from categories import suggest_category
 from db.db_utils import (init_db, search_files_ocr, save_file, register_folder,
                          get_folder, get_folders, get_file, list_library, list_categories,
                          create_category, rename_category, remove_category, set_file_category)
@@ -254,6 +255,13 @@ def delete_category(category_id: int):
     if not remove_category(category_id):
         raise HTTPException(404, "That category no longer exists.")
     return Response(status_code=204)
+
+
+@app.get("/file/{file_id}/category-suggestion")
+def get_category_suggestion(file_id: int):
+    resolve_indexed_file(file_id)
+    row = get_file(file_id)
+    return {"category": suggest_category(row, list_categories()) if row else None}
 
 
 @app.post("/file/{file_id}/category")
