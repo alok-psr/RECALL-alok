@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { Mic, Search, FolderOpen, FileText, FileImage, File, X,
-  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2, Tag, Settings2, Plus, Pencil } from 'lucide-react';
+  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2, Tag, Settings2, Plus, Pencil, ArrowRight, ChevronDown, HardDrive } from 'lucide-react';
 import './workspace.css';
+import './archive.css';
 import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion as Motion, useReducedMotion } from 'motion/react';
@@ -26,13 +27,54 @@ const detailFolder = (path, root) => {
   return relative.split('/').slice(0, -1).join(' / ');
 };
 
-const softSpring = { type: 'spring', stiffness: 460, damping: 38, mass: 0.78 };
-const surfaceSpring = { type: 'spring', stiffness: 320, damping: 31, mass: 0.82 };
+const softSpring = { type: 'spring', stiffness: 455, damping: 37, mass: 0.77 };
+const surfaceSpring = { type: 'spring', stiffness: 355, damping: 34, mass: 0.78 };
+const categoryTones = ['lilac', 'amber', 'mint', 'rose'];
 
 function ActivePill({ active, group, reduceMotion }) {
   if (!active || reduceMotion) return null;
   return <Motion.span aria-hidden="true" className="recall-motion-pill" layoutId={group}
     initial={false} transition={softSpring}/>;
+}
+
+function ArchiveIllustration({ reduceMotion }) {
+  return (
+    <div className="archive-art" aria-hidden="true">
+      <div className="archive-plate-caption"><span>EXAMPLE</span><span>01 / 01</span></div>
+      <div className="archive-coordinate" />
+      <Motion.div className="archive-paper archive-paper-back"
+        initial={reduceMotion ? false : { rotate: -6, x: 20, y: 16, opacity: 0 }}
+        animate={{ rotate: -13, x: 0, y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.045 }}>
+        <span className="archive-paper-index">02</span><span className="archive-paper-line wide"/>
+        <span className="archive-paper-line"/>
+      </Motion.div>
+      <Motion.div className="archive-paper archive-paper-middle"
+        initial={reduceMotion ? false : { rotate: 1, x: -16, y: 16, opacity: 0 }}
+        animate={{ rotate: 9, x: 0, y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.085 }}>
+        <span className="archive-paper-index">03</span><span className="archive-paper-line wide"/>
+        <span className="archive-paper-line"/>
+      </Motion.div>
+      <Motion.div className="archive-paper archive-paper-front"
+        initial={reduceMotion ? false : { scale: 0.976, y: 12, opacity: 0 }}
+        animate={{ scale: 1, y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.13 }}>
+        <header><FileText size={15} /><span>LOCAL DOCUMENT</span><span>PDF</span></header>
+        <strong>December bill</strong>
+        <span className="archive-paper-line wide" />
+        <div className="archive-example-match">
+          <Motion.div className="archive-match-band"
+            initial={reduceMotion ? false : { scaleX: 0.24, opacity: 0 }}
+            animate={{ scaleX: 1, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.25 }} />
+          <span>Electricity</span><small>₹420</small>
+        </div>
+        <span className="archive-paper-line" /><span className="archive-paper-line short" />
+      </Motion.div>
+      <Motion.div className="archive-example-query"
+        initial={reduceMotion ? false : { y: 8, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.22 }}>
+        <Search size={15}/><span>electricity</span><span className="archive-query-found">1 match</span>
+      </Motion.div>
+    </div>
+  );
 }
 
 const modeLabels = { all: 'All matches', text: 'Text', visual: 'Visual' };
@@ -69,6 +111,8 @@ function App() {
   const [bulkId, setBulkId] = useState('');
   const [bulkStatus, setBulkStatus] = useState('');
   const workspaceRef = useRef(null);
+  const previewPanelRef = useRef(null);
+  const recentListRef = useRef(null);
   const openPickerRef = useRef(null);
   const focusSearchOnReturn = useRef(false);
   const [categories, setCategories] = useState([]);
@@ -651,6 +695,11 @@ function App() {
     lastRowRef.current = event.currentTarget;
     setPreviewError('');
     setSelectedResult(result);
+    if (event.type === 'click' && event.detail > 0 && window.matchMedia('(max-width: 920px)').matches) {
+      requestAnimationFrame(() => previewPanelRef.current?.scrollIntoView({
+        block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth',
+      }));
+    }
   };
 
   const moveSelection = (event, i) => {
@@ -680,45 +729,63 @@ function App() {
   };
   const activeResults = submittedQuery ? searchResults : (libraryPage?.results || []).map(normalizeFile);
   const scopeLabel = [folderName, categoryId == null ? '' : categoryLabel].filter(Boolean).join(' / ');
+  const isWelcome = screen === 'library' && !folderId;
+  const keyboardHint = /mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   const recentInScope = history.filter((entry) => entry.folderId === folderId).slice(0,4);
   const recentVisible = searchFocused && !searchQuery && recentInScope.length > 0;
   const chooseLayout = (view) => setLayout(view);
   const switchFolder = (event) => {
     const folder = folders.find((item) => String(item.id) === event.target.value);
-    if (!folder) return;
-    try { window.localStorage.setItem('recall.folder',String(folder.id)); } catch { /* Session-only. */ }
-    clearSearch(); setFolderId(folder.id); setFolderPath(folder.path); setCategoryId(null); setLibraryPage(null);
+    if (!folder || folder.id === folderId) return;
+    savePreference('recall.folder', folder.id);
+    requestId.current += 1;
+    resetSelection();
+    setFolderId(folder.id); setFolderPath(folder.path); setCategoryId(null); setLibraryPage(null);
     setLibraryError(''); setIndexProgress(null); setIndexStatus(''); setScreen('library');
+    setSelectedResult(null); setPreviewError('');
+    if (submittedQuery && searchQuery.trim()) void performSearch(null, searchMode, searchQuery, folder.id, null);
+    else {
+      setSubmittedQuery(''); setSearchError(''); setSearchWarning(''); setSearchResults([]); setIsSearching(false);
+    }
+    searchInputRef.current?.focus();
+  };
+  const moveRecentFocus = (event) => {
+    if (!recentVisible || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const links = Array.from(recentListRef.current?.querySelectorAll('button') || []);
+    if (!links.length) return;
+    event.preventDefault();
+    const index = links.indexOf(document.activeElement);
+    const next = index < 0 ? (event.key === 'ArrowUp' ? links.length - 1 : 0)
+      : index + (event.key === 'ArrowDown' ? 1 : -1);
+    (links[next] || searchInputRef.current)?.focus();
   };
 
   return (
     <MotionConfig reducedMotion="user" transition={softSpring}>
-    <div className={`recall-shell ${reduceMotion ? '' : 'recall-motion'}`}>
+    <div className={`recall-shell recall-archive ${reduceMotion ? '' : 'recall-motion'}`}>
       <aside className="recall-sidebar" aria-label="Library navigation">
-        <div className="recall-brand"><div className="recall-logo"><Library size={21}/></div><div><strong>Recall</strong><small>Local library</small></div></div>
+        <div className="recall-brand"><div className="recall-logo" aria-hidden="true"><span/><span/><span/></div><div><strong>Recall<span>.</span></strong><small>Local archive</small></div></div>
         <p className="recall-label">Workspace</p>
-        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} onClick={() => chooseCategory(null)}><ActivePill active={screen === 'library' && categoryId == null} group="workspace-navigation" reduceMotion={reduceMotion}/><Library size={17}/> All files</button>
-        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} onClick={() => { setHistoryError(''); setScreen('history'); }}><ActivePill active={screen === 'history'} group="workspace-navigation" reduceMotion={reduceMotion}/><History size={17}/> Search history</button>
+        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} aria-current={screen === 'library' && categoryId == null ? 'page' : undefined} onClick={() => chooseCategory(null)}><ActivePill active={screen === 'library' && categoryId == null} group="workspace-navigation" reduceMotion={reduceMotion}/><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} aria-current={screen === 'history' ? 'page' : undefined} onClick={() => { setHistoryError(''); setScreen('history'); }}><ActivePill active={screen === 'history'} group="workspace-navigation" reduceMotion={reduceMotion}/><History size={17}/> Search history</button>
         <div className="recall-category-nav">
           <div className="recall-category-heading"><span className="recall-label">Categories</span>
             <button type="button" className="recall-icon-button" aria-label="Manage categories" title="Manage categories" onClick={() => setScreen('categories')}><Settings2 size={15}/></button>
           </div>
           {[...categories,{id:0,name:'Uncategorized'}].map((item) => <button type="button" key={item.id}
             className={`recall-nav ${screen === 'library' && categoryId === item.id ? 'active' : ''}`}
-            onClick={() => chooseCategory(item.id)}><ActivePill active={screen === 'library' && categoryId === item.id} group="workspace-navigation" reduceMotion={reduceMotion}/><Tag size={15}/><span>{item.name}</span></button>)}
+            aria-current={screen === 'library' && categoryId === item.id ? 'page' : undefined}
+            onClick={() => chooseCategory(item.id)}><ActivePill active={screen === 'library' && categoryId === item.id} group="workspace-navigation" reduceMotion={reduceMotion}/><span aria-hidden="true" className="archive-category-dot" data-tone={item.id ? categoryTones[(item.id - 1) % categoryTones.length] : 'muted'}/><span>{item.name}</span></button>)}
         </div>
         <div className="recall-sidebar-foot"><LockKeyhole size={15}/> Files stay on this device</div>
       </aside>
 
       <main className="recall-main">
-        <header className="recall-top">
+        {(!isWelcome || isMobile) && <header className="recall-top">
           <div className="recall-folder-title">
-            <FolderOpen size={17}/>{folders.length > 1 && folderId ? (
-              <select aria-label="Indexed folder" className="recall-select" value={folderId} onChange={switchFolder} disabled={isIndexing || categoryBusy}>
-                {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
-              </select>
-            ) : <span title={folderPath}>{folderName || 'No folder selected'}</span>}
-            {folderId && <span className="recall-muted recall-top-detail">{isIndexing ? 'Indexing…' : 'Selected folder'}</span>}
+            <HardDrive size={15}/><span>Local library</span>
+            {folderId && <span className="archive-top-divider" aria-hidden="true">/</span>}
+            {folderId && <span className="archive-top-name" title={folderPath}>{folderName}</span>}
           </div>
           <div className="recall-actions">
             {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
@@ -726,7 +793,7 @@ function App() {
               ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
               : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing || pickingFolder || categoryBusy}><FolderPlus size={15}/> Add folder</button>}
           </div>
-        </header>
+        </header>}
 
         {pickerError && <div role="alert" className="recall-banner">{pickerError}</div>}
         {screen === 'categories' ? (
@@ -773,44 +840,64 @@ function App() {
             </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
           </section>
         ) : !folderId ? (
-          <Motion.section className="recall-empty intro recall-welcome"
-            initial={reduceMotion ? false : { opacity: 0.5, y: 8, scale: 0.989 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }} transition={surfaceSpring}>
-            <div className="recall-empty-icon"><FolderOpen size={28}/></div>
-            <span className="recall-label">Your local library</span>
-            <h1>Find what you remember.</h1>
-            <p>Search inside your PDFs, scans, and photos, even if you don’t remember their filenames.</p>
-            {foldersStatus === 'loading' ? <p role="status">Opening your library…</p>
-              : foldersStatus === 'error' ? <><p role="alert">Couldn’t connect to Recall’s local library.</p>
-                <button className="recall-button" onClick={() => { setFoldersStatus('loading'); setFoldersRetry((current) => current + 1); }}>Try again</button></>
-              : !isMobile && <button ref={openPickerRef} type="button" className="recall-button primary" disabled={pickingFolder} onClick={pickFolder}>
-                <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'}
-              </button>}
-            <small><LockKeyhole size={13}/> Only the folder you choose is indexed. Files stay on this device.</small>
-          </Motion.section>
+          <section className="archive-welcome">
+            <Motion.div className="archive-welcome-copy"
+              initial={reduceMotion ? false : { opacity: 0, y: 7 }}
+              animate={{ opacity: 1, y: 0 }} transition={surfaceSpring}>
+              <span className="archive-eyebrow"><span/> PRIVATE BY DESIGN</span>
+              <h1>Find what you<br className="archive-title-break"/> <em>remember.</em></h1>
+              <p>Find a file by the words inside it, even if you’ve forgotten its name. Start with one folder of PDFs, scans, or photos.</p>
+              {foldersStatus === 'loading' ? <p role="status">Opening your library…</p>
+                : foldersStatus === 'error' ? <><p role="alert">Couldn’t connect to Recall’s local library.</p>
+                  <button className="recall-button" onClick={() => { setFoldersStatus('loading'); setFoldersRetry((current) => current + 1); }}>Try again</button></>
+                : !isMobile && <button ref={openPickerRef} type="button" className="recall-button primary archive-start" disabled={pickingFolder} onClick={pickFolder}>
+                  <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'} <ArrowRight size={16}/>
+                </button>}
+              <div className="archive-privacy"><LockKeyhole size={13}/> No account. Your files stay on this device.</div>
+            </Motion.div>
+            <ArchiveIllustration reduceMotion={reduceMotion}/>
+          </section>
         ) : (
           <>
             <section className="recall-search-section" aria-label="Search library">
-              <div className="recall-search-anchor" onFocus={() => setSearchFocused(true)}
+              <div className="archive-search-caption"><span className="archive-eyebrow"><span/> SEARCH YOUR FILES</span></div>
+              <div className="recall-search-anchor"
                 onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false); }}
-                onKeyDown={(event) => { if (event.key === 'Escape' && recentVisible) { event.preventDefault(); setSearchFocused(false); searchInputRef.current?.focus(); } }}>
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && recentVisible) {
+                    event.preventDefault(); searchInputRef.current?.focus(); setSearchFocused(false);
+                  } else moveRecentFocus(event);
+                }}>
               <form className="recall-search" onSubmit={performSearch}>
-                <Search size={19}/>
-                <input type="search" ref={searchInputRef} aria-label="Search indexed files" maxLength={180} value={searchQuery}
+                <Search size={21} className="archive-search-icon"/>
+                <input type="search" ref={searchInputRef} aria-label="Search indexed files" maxLength={180} value={searchQuery} onFocus={() => setSearchFocused(true)}
                   onChange={(event) => setSearchQuery(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'ArrowDown') {
+                    if (event.key === 'ArrowDown' && !recentVisible) {
                       event.preventDefault(); resultsRef.current?.querySelector('[data-result]')?.focus();
                     }
                   }} placeholder={textOnly ? 'Search by filename or words inside' : 'Search by filename, words inside, or what’s pictured'}/>
-                {!searchQuery && !isMobile && <kbd className="recall-search-shortcut" title="Focus search">Ctrl / ⌘ K</kbd>}
+                {!searchQuery && !isMobile && <kbd className="recall-search-shortcut" title="Focus search">{keyboardHint}</kbd>}
+                <div className="archive-search-scope">
+                  <Motion.span key={`${folderId}/${categoryId}`} className="archive-scope-text"
+                    initial={reduceMotion ? false : { opacity: 0.35, x: -4 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.18 }}>
+                    <FolderOpen size={15}/><span title={scopeLabel}>{scopeLabel || 'Indexed folder'}</span>
+                    {folders.length > 1 && <ChevronDown size={13}/>}
+                  </Motion.span>
+                  {folders.length > 1 && <select className="archive-scope-select" aria-label="Indexed folder" value={folderId} onFocus={() => setSearchFocused(false)}
+                    onChange={switchFolder} disabled={isIndexing || categoryBusy}>
+                    {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
+                  </select>}
+                </div>
                 {searchQuery && <button type="button" className="recall-icon-button" title="Clear search" aria-label="Clear search" onClick={clearSearch}><X size={16}/></button>}
                 {!desktopApi && <button type="button" className={`recall-icon-button ${isListening ? 'on' : ''}`} title="Voice input" aria-label="Voice input" aria-pressed={isListening} onClick={handleMicClick} disabled={isTranscribing}><Mic size={16}/></button>}
                 <button type="submit" className="recall-button primary" disabled={!searchQuery.trim()}>Search <kbd>↵</kbd></button>
               </form>
               <AnimatePresence>
-              {recentVisible && <Motion.div className="recall-quick-history" aria-label="Recent searches"
-                initial={reduceMotion ? false : { opacity: 0, y: -5, scale: 0.987 }}
+              {recentVisible && <Motion.div ref={recentListRef} className="recall-quick-history" aria-label="Recent searches"
+                initial={reduceMotion ? false : { opacity: 0, y: -5, scale: 0.992 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={reduceMotion ? undefined : { opacity: 0, y: -3, transition: { duration: 0.11 } }}>
                 <span className="recall-label">Recent in this folder</span>
@@ -820,14 +907,14 @@ function App() {
               </AnimatePresence>
               </div>
               <div className="recall-search-meta">
-                <span className="recall-scope" title={folderPath}><FolderOpen size={14}/> <span>In <strong>{scopeLabel}</strong></span></span>
-                <div className="recall-segmented" aria-label="Search mode">
+                {textOnly ? <span className="archive-mode-note"><span/> Filename &amp; text search</span>
+                : <div className="recall-segmented" aria-label="Search mode">
                   {(textOnly ? ['text'] : ['all','text','visual']).map((mode) =>
                     <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => {
                       setSearchMode(mode);
                       if (submittedQuery && searchQuery.trim()) performSearch(null, mode);
                     }}><ActivePill active={searchMode === mode} group="search-mode" reduceMotion={reduceMotion}/>{modeLabels[mode]}</button>)}
-                </div>
+                </div>}
                 {searchWarning && <span className="recall-muted" role="status">{searchWarning}</span>}
               </div>
               {voiceError && <p className="recall-muted" role="status">{voiceError}</p>}
@@ -874,7 +961,7 @@ function App() {
                           }} onDoubleClick={() => { if (!isMobile && !selectMode) void openResult(result); }}
                           onClick={(event) => chooseResult(result,event)}>
                           <div className="recall-thumbnail">
-                            {layout === 'grid' && isImage(result.filename)
+                            {isImage(result.filename) && (layout === 'grid' || ['visual','both'].includes(result.matchType?.toLowerCase()))
                               ? <img loading="lazy" alt="" src={`${API_BASE}/file/${result.id}`}/>
                               : <FileGlyph name={result.filename}/>}
                           </div>
@@ -884,7 +971,7 @@ function App() {
                             {result.excerpt && <span className="recall-excerpt"><Highlight value={result.excerpt} query={submittedQuery}/></span>}
                           </div>
                           {selectMode ? <span className="recall-file-check" aria-hidden="true">{marked.includes(result.id) ? '✓' : ''}</span>
-                            : result.matchType && <span className="recall-file-kind">{matchLabels[result.matchType.toLowerCase()] || result.matchType}</span>}
+                            : result.matchType && <span className="recall-file-kind" data-match={result.matchType.toLowerCase()}>{matchLabels[result.matchType.toLowerCase()] || result.matchType}</span>}
                         </button>
                       ))}
                     </div>
@@ -906,15 +993,20 @@ function App() {
                   if (!(event.key in widths)) return;
                   event.preventDefault(); setPreviewWidth(limitWidth(widths[event.key]));
                 }}/>}
-              {selectedResult && <Motion.aside className="recall-preview" aria-label="File preview"
-                initial={reduceMotion ? false : { opacity: 0, x: 10, scale: 0.983 }}
+              {selectedResult && <Motion.aside ref={previewPanelRef} className="recall-preview" aria-label="File preview"
+                initial={reduceMotion ? false : { opacity: 0.45, x: 8, scale: 0.991 }}
                 animate={{ opacity: 1, x: 0, scale: 1 }} transition={surfaceSpring}>
                 <div className="recall-preview-top">
-                  <div><span className="recall-label">Preview</span><h2>{selectedResult.filename}</h2></div>
+                  <div><span className="recall-label">Preview · {ext(selectedResult.filename).toUpperCase()}</span><h2 title={selectedResult.filename}>{selectedResult.filename}</h2></div>
                   <button className="recall-icon-button" type="button" aria-label="Close preview" onClick={closePreview}><X size={17}/></button>
                 </div>
+                {!isMobile && <div className="recall-preview-actions">
+                  <button className="recall-button primary" onClick={() => openResult(selectedResult)}><ArrowDownRight size={15}/> Open file</button>
+                  <button className="recall-button" onClick={() => openResult(selectedResult,true)}><FolderOpen size={14}/> Show in folder</button>
+                </div>}
+                <div className="archive-preview-scroll">
                 <Motion.div key={selectedResult.id} className="recall-preview-body"
-                  initial={reduceMotion ? false : { opacity: 0.72 }} animate={{ opacity: 1 }} transition={{ duration: 0.17 }}>
+                  initial={reduceMotion ? false : { opacity: 0.76, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.19, ease: 'easeOut' }}>
                   {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onError={() => setPreviewError('Image preview is unavailable.')}/>
                     : ext(selectedResult.filename) === 'pdf' ? (desktopApi
                       ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
@@ -939,10 +1031,7 @@ function App() {
                       Apply {suggestion.category.name}
                     </button>
                   </div>}
-                <div className="recall-preview-actions">
-                  {!isMobile && <><button className="recall-button primary" onClick={() => openResult(selectedResult)}><ArrowDownRight size={15}/> Open file</button>
-                    <button className="recall-button" onClick={() => openResult(selectedResult,true)}>Show in folder</button></>}
-                  <small className="recall-preview-path" title={selectedResult.path}>{selectedResult.path}</small>
+                <div className="archive-preview-path"><small className="recall-preview-path" title={selectedResult.path}>{selectedResult.path}</small></div>
                 </div>
               </Motion.aside>}
             </div>
