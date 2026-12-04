@@ -3,6 +3,7 @@ import { Mic, Search, FolderOpen, FileText, FileImage, File, X,
   FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2, Tag, Settings2, Plus, Pencil, ArrowRight, ChevronDown, HardDrive } from 'lucide-react';
 import './workspace.css';
 import './archive.css';
+import { readIndexProgress } from './indexProgress.js';
 import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion as Motion, useIsPresent, useReducedMotion } from 'motion/react';
@@ -38,6 +39,26 @@ function PreviewPanel({ panelRef, reduceMotion, children }) {
     exit={reduceMotion ? { transition: { duration: 0 } } : { opacity: 0, x: 8, transition: { duration: 0.14 } }}>
     {children}
   </Motion.aside>;
+}
+
+function IndexProgress({ progress, uploading }) {
+  const percent = progress?.percent ?? null;
+  const count = percent == null ? null : `${progress.processed} of ${progress.total} files checked`;
+  const label = uploading ? 'Uploading files…' : progress == null ? 'Finding files…'
+    : percent === 100 || progress.total === 0 ? 'Finishing up…' : 'Indexing files';
+  return <div className="recall-index-progress">
+    <div className="recall-index-label">
+      <span>{label}</span>
+      {percent != null && <strong>{percent}%</strong>}
+    </div>
+    <div className="recall-index-track" data-indeterminate={percent == null}
+      role="progressbar" aria-label="Indexing progress" aria-valuemin={0} aria-valuemax={100}
+      aria-valuenow={percent ?? undefined} aria-valuetext={count ? `${percent}% · ${count}` : label}>
+      <div className="recall-index-fill" aria-hidden="true"
+        style={percent == null ? undefined : { '--index-fill': `${percent}%` }}/>
+    </div>
+    {count && <small>{count}</small>}
+  </div>;
 }
 
 function revealPreviewImage(event) {
@@ -526,7 +547,7 @@ function App() {
   // ───── INDEX FOLDER (desktop) ─────
   const indexFolder = async (targetId = folderId) => {
     if (!targetId) return;
-    setIsIndexing(true); setIndexStatus('indexing');
+    setIsIndexing(true); setIndexStatus('indexing'); setIndexProgress(null);
     try {
       const res = await fetch(`${API_BASE}/index_files`, {
         method: 'POST',
@@ -535,7 +556,6 @@ function App() {
       });
       if (!res.ok) throw new Error();
       const submitted = await res.json();
-      setIndexProgress(null);
       while (true) {
         const status = await fetch(`${API_BASE}/index_jobs/${submitted.id}`);
         if (!status.ok) throw new Error();
@@ -554,7 +574,7 @@ function App() {
   const uploadFiles = async (e) => {
     const files = e.target.files;
     if (!files.length) return;
-    setIsIndexing(true); setIndexStatus('indexing');
+    setIsIndexing(true); setIndexStatus('indexing'); setIndexProgress(null);
     try {
       const formData = new FormData();
       for (const file of files) formData.append('files', file);
@@ -752,6 +772,12 @@ function App() {
     (links[next] || searchInputRef.current)?.focus();
   };
 
+  const indexRun = readIndexProgress(indexProgress);
+  const skipped = indexProgress?.failed;
+  const finishedIndex = indexRun
+    ? `${indexRun.total ? `Checked ${indexRun.processed} of ${indexRun.total} files` : 'No supported files found'}${skipped ? ` · ${skipped} skipped` : ''}`
+    : 'Index up to date';
+
   return (
     <MotionConfig reducedMotion="user" transition={quickMotion}>
     <div className={`recall-shell recall-archive ${reduceMotion ? '' : 'recall-motion'}`}>
@@ -780,7 +806,8 @@ function App() {
             {(folderId || isWelcome) && <span className="archive-top-name" title={folderPath || undefined}>{isWelcome ? 'Setup' : folderName}</span>}
           </div>
           <div className="recall-actions">
-            {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15} className={isIndexing ? 'recall-indexing-icon' : undefined}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
+            {isIndexing ? <IndexProgress progress={indexRun} uploading={isMobile}/>
+              : folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()}><RefreshCw size={15}/> Re-index</button>}
             {isMobile
               ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
               : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing || pickingFolder || categoryBusy}><FolderPlus size={15}/> Add folder</button>}
@@ -1041,10 +1068,9 @@ function App() {
             </div>
             <footer className="recall-status" aria-label="Library status">
               <span role="status">{indexStatus === 'error' ? 'Indexing failed. Check that the folder is available.' : isIndexing
-                ? (indexProgress?.total > 0 ? `Indexing · ${indexProgress.processed ?? 0} of ${indexProgress.total} checked` : 'Preparing to index…')
-                : indexStatus === 'done' ? `Index up to date${indexProgress?.failed ? ` · ${indexProgress.failed} skipped` : ''}`
+                ? 'Indexing in the background…'
+                : indexStatus === 'done' ? finishedIndex
                 : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'} in this view` : 'Local library'}</span>
-              {isIndexing && indexProgress?.total > 0 && <progress aria-label="Files indexed" value={indexProgress.processed ?? 0} max={indexProgress.total}/>}
               {indexStatus === 'error' && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()}>Retry indexing</button>}
               <small><LockKeyhole size={12}/> On this device</small>
             </footer>
