@@ -41,3 +41,19 @@ class IndexingTests(unittest.TestCase):
                 with patch("process_folder.process_ocr.process_file_ocr", side_effect=[OSError(), "ok"]):
                     report = process_folder_ocr(root)
                 self.assertEqual((report["indexed"], report["failed"]), (1, 1))
+                self.assertEqual(report["failures"], [
+                    {"name": "a.png", "reason": "Could not read this file."},
+                ])
+
+    def test_visual_failure_preserves_text_and_reports_unavailability(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.dict(os.environ, {"RECALL_DB_PATH": str(root / "test.db")}):
+                init_db()
+                (root / "sample.png").touch()
+                with patch("process_folder.process_ocr.process_file_ocr", return_value="searchable"), \
+                     patch("models.CLIP.image_embedding", side_effect=OSError("No model")):
+                    report = process_folder_ocr(root, visual=True)
+                self.assertTrue(report["visual_unavailable"])
+                self.assertEqual(report["failed"], 0)
+                self.assertEqual(get_all_files()[0]["ocr_text"], "searchable")
