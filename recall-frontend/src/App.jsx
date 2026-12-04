@@ -4,6 +4,7 @@ import { Mic, Search, FolderOpen, FileText, FileImage, File, X,
 import './workspace.css';
 import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
+import { AnimatePresence, MotionConfig, motion as Motion, useReducedMotion } from 'motion/react';
 
 const desktopApi = document.querySelector('meta[name="recall-api-base"]')?.content;
 const API_BASE = desktopApi || 'http://localhost:8000';
@@ -25,6 +26,15 @@ const detailFolder = (path, root) => {
   return relative.split('/').slice(0, -1).join(' / ');
 };
 
+const softSpring = { type: 'spring', stiffness: 460, damping: 38, mass: 0.78 };
+const surfaceSpring = { type: 'spring', stiffness: 320, damping: 31, mass: 0.82 };
+
+function ActivePill({ active, group, reduceMotion }) {
+  if (!active || reduceMotion) return null;
+  return <Motion.span aria-hidden="true" className="recall-motion-pill" layoutId={group}
+    initial={false} transition={softSpring}/>;
+}
+
 const modeLabels = { all: 'All matches', text: 'Text', visual: 'Visual' };
 
 function Highlight({ value, query }) {
@@ -45,6 +55,7 @@ function normalizeFile(row) {
 }
 
 function App() {
+  const reduceMotion = useReducedMotion();
   const [folderPath, setFolderPath] = useState('');
   const [folderId, setFolderId] = useState(null);
   const [folders, setFolders] = useState([]);
@@ -681,19 +692,20 @@ function App() {
   };
 
   return (
-    <div className="recall-shell">
+    <MotionConfig reducedMotion="user" transition={softSpring}>
+    <div className={`recall-shell ${reduceMotion ? '' : 'recall-motion'}`}>
       <aside className="recall-sidebar" aria-label="Library navigation">
         <div className="recall-brand"><div className="recall-logo"><Library size={21}/></div><div><strong>Recall</strong><small>Local library</small></div></div>
         <p className="recall-label">Workspace</p>
-        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} onClick={() => chooseCategory(null)}><Library size={17}/> All files</button>
-        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} onClick={() => { setHistoryError(''); setScreen('history'); }}><History size={17}/> Search history</button>
+        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} onClick={() => chooseCategory(null)}><ActivePill active={screen === 'library' && categoryId == null} group="workspace-navigation" reduceMotion={reduceMotion}/><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} onClick={() => { setHistoryError(''); setScreen('history'); }}><ActivePill active={screen === 'history'} group="workspace-navigation" reduceMotion={reduceMotion}/><History size={17}/> Search history</button>
         <div className="recall-category-nav">
           <div className="recall-category-heading"><span className="recall-label">Categories</span>
             <button type="button" className="recall-icon-button" aria-label="Manage categories" title="Manage categories" onClick={() => setScreen('categories')}><Settings2 size={15}/></button>
           </div>
           {[...categories,{id:0,name:'Uncategorized'}].map((item) => <button type="button" key={item.id}
             className={`recall-nav ${screen === 'library' && categoryId === item.id ? 'active' : ''}`}
-            onClick={() => chooseCategory(item.id)}><Tag size={15}/><span>{item.name}</span></button>)}
+            onClick={() => chooseCategory(item.id)}><ActivePill active={screen === 'library' && categoryId === item.id} group="workspace-navigation" reduceMotion={reduceMotion}/><Tag size={15}/><span>{item.name}</span></button>)}
         </div>
         <div className="recall-sidebar-foot"><LockKeyhole size={15}/> Files stay on this device</div>
       </aside>
@@ -761,7 +773,9 @@ function App() {
             </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
           </section>
         ) : !folderId ? (
-          <section className="recall-empty intro recall-welcome">
+          <Motion.section className="recall-empty intro recall-welcome"
+            initial={reduceMotion ? false : { opacity: 0.5, y: 8, scale: 0.989 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }} transition={surfaceSpring}>
             <div className="recall-empty-icon"><FolderOpen size={28}/></div>
             <span className="recall-label">Your local library</span>
             <h1>Find what you remember.</h1>
@@ -773,7 +787,7 @@ function App() {
                 <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'}
               </button>}
             <small><LockKeyhole size={13}/> Only the folder you choose is indexed. Files stay on this device.</small>
-          </section>
+          </Motion.section>
         ) : (
           <>
             <section className="recall-search-section" aria-label="Search library">
@@ -794,11 +808,16 @@ function App() {
                 {!desktopApi && <button type="button" className={`recall-icon-button ${isListening ? 'on' : ''}`} title="Voice input" aria-label="Voice input" aria-pressed={isListening} onClick={handleMicClick} disabled={isTranscribing}><Mic size={16}/></button>}
                 <button type="submit" className="recall-button primary" disabled={!searchQuery.trim()}>Search <kbd>↵</kbd></button>
               </form>
-              {recentVisible && <div className="recall-quick-history" aria-label="Recent searches">
+              <AnimatePresence>
+              {recentVisible && <Motion.div className="recall-quick-history" aria-label="Recent searches"
+                initial={reduceMotion ? false : { opacity: 0, y: -5, scale: 0.987 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reduceMotion ? undefined : { opacity: 0, y: -3, transition: { duration: 0.11 } }}>
                 <span className="recall-label">Recent in this folder</span>
                 {recentInScope.map((entry) => <button type="button" key={JSON.stringify([entry.query, entry.mode, entry.categoryId])}
                   className="recall-history-link" onClick={() => runFromHistory(entry)}><History size={15}/><span>{entry.query}</span></button>)}
-              </div>}
+              </Motion.div>}
+              </AnimatePresence>
               </div>
               <div className="recall-search-meta">
                 <span className="recall-scope" title={folderPath}><FolderOpen size={14}/> <span>In <strong>{scopeLabel}</strong></span></span>
@@ -807,7 +826,7 @@ function App() {
                     <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => {
                       setSearchMode(mode);
                       if (submittedQuery && searchQuery.trim()) performSearch(null, mode);
-                    }}>{modeLabels[mode]}</button>)}
+                    }}><ActivePill active={searchMode === mode} group="search-mode" reduceMotion={reduceMotion}/>{modeLabels[mode]}</button>)}
                 </div>
                 {searchWarning && <span className="recall-muted" role="status">{searchWarning}</span>}
               </div>
@@ -825,8 +844,8 @@ function App() {
                   <button type="button" className="recall-button" aria-pressed={selectMode} disabled={categoryBusy || (!selectMode && !activeResults.length)}
                     onClick={() => { if (selectMode) resetSelection(); else { setSelectMode(true); setBulkId(''); setSelectedResult(null); } }}>{selectMode ? 'Done selecting' : 'Select files'}</button>
                   <div className="recall-segmented icon-segmented" aria-label="Result layout">
-                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><List size={17}/></button>
-                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><LayoutGrid size={16}/></button>
+                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><ActivePill active={layout === 'list'} group="view-mode" reduceMotion={reduceMotion}/><List size={17}/></button>
+                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><ActivePill active={layout === 'grid'} group="view-mode" reduceMotion={reduceMotion}/><LayoutGrid size={16}/></button>
                   </div>
                   </div>
                 </header>
@@ -887,19 +906,22 @@ function App() {
                   if (!(event.key in widths)) return;
                   event.preventDefault(); setPreviewWidth(limitWidth(widths[event.key]));
                 }}/>}
-              {selectedResult && <aside className="recall-preview" aria-label="File preview">
+              {selectedResult && <Motion.aside className="recall-preview" aria-label="File preview"
+                initial={reduceMotion ? false : { opacity: 0, x: 10, scale: 0.983 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }} transition={surfaceSpring}>
                 <div className="recall-preview-top">
                   <div><span className="recall-label">Preview</span><h2>{selectedResult.filename}</h2></div>
                   <button className="recall-icon-button" type="button" aria-label="Close preview" onClick={closePreview}><X size={17}/></button>
                 </div>
-                <div className="recall-preview-body">
+                <Motion.div key={selectedResult.id} className="recall-preview-body"
+                  initial={reduceMotion ? false : { opacity: 0.72 }} animate={{ opacity: 1 }} transition={{ duration: 0.17 }}>
                   {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onError={() => setPreviewError('Image preview is unavailable.')}/>
                     : ext(selectedResult.filename) === 'pdf' ? (desktopApi
                       ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
                         <figcaption>Page 1 · Open the file to view all pages</figcaption></figure>
                       : <iframe title={selectedResult.filename} src={`${API_BASE}/file/${selectedResult.id}`}/>)
                     : <p className="recall-muted">Preview unavailable for this file type.</p>}
-                </div>
+                </Motion.div>
                 {previewError && <p role="alert" className="recall-banner">{previewError}</p>}
                 <div className="recall-preview-category">
                   <label htmlFor="recall-file-category">Category</label>
@@ -922,7 +944,7 @@ function App() {
                     <button className="recall-button" onClick={() => openResult(selectedResult,true)}>Show in folder</button></>}
                   <small className="recall-preview-path" title={selectedResult.path}>{selectedResult.path}</small>
                 </div>
-              </aside>}
+              </Motion.aside>}
             </div>
             <footer className="recall-status" aria-label="Library status">
               <span role="status">{indexStatus === 'error' ? 'Indexing failed. Check that the folder is available.' : isIndexing
@@ -937,6 +959,7 @@ function App() {
         )}
       </main>
     </div>
+    </MotionConfig>
   );
 }
 
