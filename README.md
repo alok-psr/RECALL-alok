@@ -4,14 +4,20 @@
 
 Recall is a local desktop search app for PDFs, scans, screenshots, and photos. Pick a folder, search by a phrase you remember, and preview the result without opening a pile of files.
 
-[Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
+[Download the Linux x86_64 beta](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-linux-beta.1/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
 
 ![Recall searching for “kingfisher” in a sample folder, with matching files on the left and a PDF preview on the right](docs/images/recall-workspace.webp)
 
 ## Try it
 
 > [!NOTE]
-> **Source preview.** Recall runs in a desktop window today. The bundled v1 installer has not been released. The [desktop setup guide](docs/desktop.md) covers Linux; the other platforms are not release-tested.
+> **Linux beta.** Install the [Flatpak bundle](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-linux-beta.1/Recall-linux-x86_64.flatpak) on x86_64 Linux. It requires Flatpak and the GNOME runtime, available from Flathub. This is a Linux preview, not the final v1 or a Windows installer. [Release notes and checksum](https://github.com/alok-psr/RECALL-alok/releases/tag/v1.0.0-linux-beta.1).
+
+```sh
+flatpak install --user ./Recall-linux-x86_64.flatpak
+```
+
+Open Recall from your app menu. The beta ships with text and OCR search; visual search is available as an optional source-run feature.
 
 1. **Choose a folder.** You decide what gets indexed, including its subfolders.
 2. **Search for what you remember.** Try a filename or a phrase inside a PDF or screenshot.
