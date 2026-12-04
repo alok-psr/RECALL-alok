@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Recall">
+  <rect x="2.5" y="2.5" width="27" height="27" rx="2" fill="#1c1d20" stroke="#d5a35d" stroke-width="2"/>
+  <path fill="#d5a35d" d="M8 8h7v7H8zm9 0h7v7h-7zM8 17h16v7H8z"/>
+</svg>

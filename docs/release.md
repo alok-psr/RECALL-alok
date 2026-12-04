@@ -31,7 +31,7 @@ WebKit2GTK 4.1 renderer. The manifest must provide those runtime dependencies,
 Python app requirements, Tesseract and its language data, and Poppler tools,
 plus the desktop entry, icon and metadata. Use read-only portal grants for
 selected folders; check reopening and revealing a file through the host.
-A Flatpak manifest and built artifact are not included in this scaffold.
+The recipe is in `packaging/flatpak`. A Linux beta can be published only after the exported bundle passes its install and window checks.
 
 ## Clean-machine gate (both platforms)
 
@@ -44,3 +44,18 @@ A Flatpak manifest and built artifact are not included in this scaffold.
    folder access and search history.
 4. Check upgrade, uninstall, artifact hashes, and dependency notices. Publish
    the two verified installers together; do not tag a source-only build as v1.
+
+### Build and test the Linux preview
+
+On an x86_64 builder with Flatpak, flatpak-builder, Node and Python with pip:
+
+```sh
+bash packaging/flatpak/build.sh
+flatpak install --user --reinstall .release/installers/Recall-linux-x86_64.flatpak
+flatpak run io.github.alok_psr.Recall//beta --check-runtime
+flatpak run io.github.alok_psr.Recall//beta
+```
+
+Use a dummy folder for the GUI test. Confirm the folder picker requests
+access only to that folder and can reopen it after restart. The beta does
+not require or request network access at runtime and defaults to text search.

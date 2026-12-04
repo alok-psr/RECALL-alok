@@ -126,6 +126,38 @@ def local_server(api, dist, port):
             thread.join(timeout=5)
 
 
+def choose_flatpak_folder():
+    # GTK's native chooser can ask the sandbox portal for just the selected directory.
+    from gi.repository import GLib, Gtk
+
+    closed = Event()
+    result = []
+    failure = []
+
+    def show_picker():
+        try:
+            parent = next((window for window in Gtk.Window.list_toplevels()
+                           if window.get_visible()), None)
+            dialog = Gtk.FileChooserNative.new("Choose a folder", parent, Gtk.FileChooserAction.SELECT_FOLDER,
+                                               "Choose", "Cancel")
+            try:
+                if dialog.run() == Gtk.ResponseType.ACCEPT:
+                    result.append(dialog.get_filename())
+            finally:
+                dialog.destroy()
+        except Exception as error:
+            failure.append(error)
+        finally:
+            closed.set()
+        return False
+
+    GLib.idle_add(show_picker)
+    closed.wait()
+    if failure:
+        raise failure[0]
+    return result[0] if result else None
+
+
 def configure_bundled_tools():
     tools = ROOT / "tools"
     if tools.is_dir():
@@ -186,6 +218,8 @@ def main(argv=None):
                                            min_size=(760, 540), background_color="#1c1d20")
 
             def native_folder():
+                if os.environ.get("FLATPAK_ID"):
+                    return choose_flatpak_folder()
                 selected = window.create_file_dialog(webview.FileDialog.FOLDER)
                 return selected[0] if selected else None
 

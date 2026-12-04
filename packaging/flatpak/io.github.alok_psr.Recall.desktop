@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Recall
+Comment=Find PDFs, scans, and images by their contents
+Exec=recall
+Icon=io.github.alok_psr.Recall
+Categories=Utility;FileTools;
+Terminal=false

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+export PYWEBVIEW_GUI=gtk
+export GTK_USE_PORTAL=1
+export TESSDATA_PREFIX=/app/share/tessdata
+export PYTHONPATH=/app/lib/recall-python
+exec /usr/bin/python3 /app/share/recall/backend/desktop.py "$@"

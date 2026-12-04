@@ -1,0 +1,64 @@
+name: Recall Linux Flatpak preview
+
+on:
+  push:
+    branches: [release/linux-flatpak]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install build and smoke-test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder xauth xvfb x11-utils dbus-x11
+      - name: Build beta bundle
+        run: bash packaging/flatpak/build.sh
+      - name: Install exactly the exported bundle
+        run: |
+          flatpak install --user --noninteractive --reinstall .release/installers/Recall-linux-x86_64.flatpak
+          flatpak run --user io.github.alok_psr.Recall//beta --check-runtime
+      - name: Confirm the installed app opens in GTK
+        run: dbus-run-session -- xvfb-run -a bash packaging/flatpak/smoke-window.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Recall-linux-x86_64
+          path: .release/installers/*
+          if-no-files-found: error
+
+  publish-preview:
+    if: github.repository == 'alok-psr/RECALL-alok' && github.ref == 'refs/heads/release/linux-flatpak'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    needs: build
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Recall-linux-x86_64
+          path: assets
+      - name: Publish tested Linux beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          cd assets
+          sha256sum --check Recall-linux-x86_64.flatpak.sha256
+          gh release create v1.0.0-linux-beta.1 Recall-linux-x86_64.flatpak Recall-linux-x86_64.flatpak.sha256 \
+            --target "$BUILD_SHA" --prerelease --title "Recall Linux beta 1" \
+            --notes "Linux x86_64 Flatpak preview. Search and OCR run locally; optional visual search is not bundled. Bundle installation, runtime checks, and window startup passed in CI. This is not the final Windows/Linux v1 release."
