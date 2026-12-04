@@ -7,6 +7,7 @@ from pathlib import Path
 def get_db():
     conn = sqlite3.connect(os.environ.get("RECALL_DB_PATH", "recall.db"))
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 def init_db():
@@ -19,9 +20,20 @@ def init_db():
             indexed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    fresh_categories = not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='categories'"
+    ).fetchone()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL UNIQUE
+        )
+    """)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(files)")}
     additions = {"size": "INTEGER", "mtime_ns": "INTEGER", "embedding": "TEXT",
-                 "embedding_model": "TEXT", "title": "TEXT"}
+                 "embedding_model": "TEXT", "title": "TEXT",
+                 "category_id": "INTEGER REFERENCES categories(id) ON DELETE SET NULL"}
     missing = additions.keys() - columns
     if missing and conn.execute("SELECT EXISTS(SELECT 1 FROM files)").fetchone()[0]:
         path = Path(os.environ.get("RECALL_DB_PATH", "recall.db"))
@@ -54,6 +66,10 @@ def init_db():
             DELETE FROM file_search WHERE rowid=old.id;
         END;
     """)
+    if fresh_categories:
+        names = ("Financial", "Personal Documents", "Work", "Photos")
+        conn.executemany("INSERT OR IGNORE INTO categories(name, name_key) VALUES (?, ?)",
+                         ((name, name.casefold()) for name in names))
     conn.commit()
     conn.close()
 
@@ -107,23 +123,22 @@ def delete_file(file_path: str):
     conn.commit()
     conn.close()
 
-def search_files_ocr(query, root=None, limit=50):
+def search_files_ocr(query, root=None, limit=50, category_id=None):
     tokens = re.findall(r"[^\W_]+", query[:180], re.UNICODE)[:20]
     if not tokens:
         return []
     expression = " AND ".join(f'"{token}"' for token in tokens)
-    prefix = str(Path(root)) if root else ""
-    if prefix and not prefix.endswith(os.sep):
-        prefix += os.sep
+    prefix = folder_prefix(root) if root else ""
+    category_clause, category_params = category_filter(category_id, "f.")
     with get_db() as conn:
-        rows = conn.execute("""
-            SELECT f.id, f.file_path,
+        rows = conn.execute(f"""
+            SELECT f.id, f.file_path, f.category_id,
                    snippet(file_search, 1, '', '', ' … ', 18) AS excerpt
             FROM file_search JOIN files f ON f.id=file_search.rowid
-            WHERE file_search MATCH ? AND substr(f.file_path, 1, length(?))=?
+            WHERE file_search MATCH ? AND substr(f.file_path, 1, length(?))=? {category_clause}
             ORDER BY bm25(file_search, 5.0, 1.0), f.id
             LIMIT ?
-        """, (expression, prefix, prefix, limit)).fetchall()
+        """, (expression, prefix, prefix, *category_params, limit)).fetchall()
         return [dict(row) for row in rows]
 
 
@@ -152,13 +167,75 @@ def record_index(file_path, text, size, mtime_ns, vector, model):
         """, (file_path, text, size, mtime_ns, json.dumps(vector) if vector else None, model, Path(file_path).name))
 
 
-def get_visual_candidates(root, model):
+def folder_prefix(root):
     prefix = str(Path(root))
-    if not prefix.endswith(os.sep):
-        prefix += os.sep
+    return prefix if prefix.endswith(os.sep) else prefix + os.sep
+
+
+def category_filter(category_id, qualifier=""):
+    if category_id is None:
+        return "", ()
+    if category_id == 0:
+        return f"AND {qualifier}category_id IS NULL", ()
+    return f"AND {qualifier}category_id = ?", (category_id,)
+
+
+def get_visual_candidates(root, model, category_id=None):
+    prefix = folder_prefix(root)
+    clause, params = category_filter(category_id)
     with get_db() as conn:
-        rows = conn.execute("""
-            SELECT id, file_path, embedding FROM files
-            WHERE substr(file_path, 1, length(?))=? AND embedding_model=? AND embedding IS NOT NULL
-        """, (prefix, prefix, model))
+        rows = conn.execute(f"""
+            SELECT id, file_path, embedding, category_id FROM files
+            WHERE substr(file_path, 1, length(?))=? AND embedding_model=? AND embedding IS NOT NULL {clause}
+        """, (prefix, prefix, model, *params))
         return [dict(row) for row in rows]
+
+
+def has_visual_candidates(root, model):
+    prefix = folder_prefix(root)
+    with get_db() as conn:
+        return bool(conn.execute("""
+            SELECT 1 FROM files WHERE substr(file_path, 1, length(?))=?
+                AND embedding_model=? AND embedding IS NOT NULL LIMIT 1
+        """, (prefix, prefix, model)).fetchone())
+
+
+def list_library(root, category_id=None):
+    prefix = folder_prefix(root)
+    clause, params = category_filter(category_id)
+    with get_db() as conn:
+        rows = conn.execute(f"""
+            SELECT id, file_path, title, category_id, size, indexed_at FROM files
+            WHERE substr(file_path, 1, length(?))=? {clause}
+            ORDER BY indexed_at DESC, id DESC
+        """, (prefix, prefix, *params))
+        return [dict(row) for row in rows]
+
+
+def list_categories():
+    with get_db() as conn:
+        return [dict(row) for row in conn.execute("SELECT id, name FROM categories ORDER BY name_key")]
+
+
+def create_category(name):
+    with get_db() as conn:
+        row = conn.execute("INSERT INTO categories(name, name_key) VALUES (?, ?)", (name, name.casefold()))
+        return {"id": row.lastrowid, "name": name}
+
+
+def rename_category(category_id, name):
+    with get_db() as conn:
+        row = conn.execute("UPDATE categories SET name=?, name_key=? WHERE id=?", (name, name.casefold(), category_id))
+        return {"id": category_id, "name": name} if row.rowcount else None
+
+
+def remove_category(category_id):
+    with get_db() as conn:
+        row = conn.execute("DELETE FROM categories WHERE id=?", (category_id,))
+        return bool(row.rowcount)
+
+
+def set_file_category(file_id, category_id):
+    with get_db() as conn:
+        row = conn.execute("UPDATE files SET category_id=? WHERE id=?", (category_id, file_id))
+        return bool(row.rowcount)

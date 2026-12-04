@@ -1,9 +1,9 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from pydantic import BaseModel
-from typing import List, Literal
+from pydantic import BaseModel, Field
+from typing import Annotated, List, Literal
 from pathlib import Path
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -14,10 +14,12 @@ import platform
 import subprocess
 import tempfile
 import shutil
+import sqlite3
 import os
 
 from db.db_utils import (init_db, search_files_ocr, save_file, register_folder,
-                         get_folder, get_folders, get_file, get_all_files)
+                         get_folder, get_folders, get_file, list_library, list_categories,
+                         create_category, rename_category, remove_category, set_file_category)
 from process_folder.process_ocr import process_folder_ocr, process_file_ocr
 
 
@@ -33,7 +35,7 @@ FRONTEND_ORIGINS = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1
                     for port in (5173, 4173)] + ["http://localhost", "https://localhost", "capacitor://localhost"]
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"])
 app.add_middleware(CORSMiddleware, allow_origins=FRONTEND_ORIGINS,
-                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type"])
 
 
 @app.middleware("http")
@@ -188,13 +190,82 @@ def ocr_search(qry: str, folder_id: int):
 
 
 @app.get("/search")
-def search(q: str, folder_id: int, mode: Literal["all", "text", "visual"] = "all"):
+def search(q: str, folder_id: int, mode: Literal["all", "text", "visual"] = "all",
+           category_id: Annotated[int | None, Query(ge=0)] = None):
     from process import ranked_search
     root = approved_root(folder_id)
     if not q.strip() or len(q) > 180:
         raise HTTPException(422, "Enter a search between 1 and 180 characters.")
-    rows, visual_unavailable = ranked_search(q, root, mode)
+    rows, visual_unavailable = ranked_search(q, root, mode, category_id=category_id)
     return {"results": scoped_results(rows, root)[:50], "visual_unavailable": visual_unavailable}
+
+
+
+@app.get("/library")
+def library(folder_id: int, category_id: Annotated[int | None, Query(ge=0)] = None,
+            offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=200)] = 100):
+    root = approved_root(folder_id)
+    rows = scoped_results(list_library(root, category_id), root)
+    return {"results": rows[offset:offset + limit], "total": len(rows),
+            "next_offset": offset + limit if offset + limit < len(rows) else None}
+
+
+class CategoryBody(BaseModel):
+    name: str = Field(max_length=60)
+
+
+class CategoryAssignment(BaseModel):
+    category_id: Annotated[int, Field(gt=0, strict=True)] | None
+
+
+def clean_category_name(raw: str):
+    name = " ".join(raw.split())
+    if not name or not name.isprintable():
+        raise HTTPException(422, "Enter a category name between 1 and 60 characters.")
+    return name
+
+
+@app.get("/categories")
+def categories():
+    return list_categories()
+
+
+@app.post("/categories", status_code=201)
+def add_category(body: CategoryBody):
+    try:
+        return create_category(clean_category_name(body.name))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "That category already exists.") from None
+
+
+@app.patch("/categories/{category_id}")
+def edit_category(category_id: int, body: CategoryBody):
+    try:
+        category = rename_category(category_id, clean_category_name(body.name))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "That category already exists.") from None
+    if category is None:
+        raise HTTPException(404, "That category no longer exists.")
+    return category
+
+
+@app.delete("/categories/{category_id}", status_code=204)
+def delete_category(category_id: int):
+    if not remove_category(category_id):
+        raise HTTPException(404, "That category no longer exists.")
+    return Response(status_code=204)
+
+
+@app.post("/file/{file_id}/category")
+def assign_category(file_id: int, body: CategoryAssignment):
+    resolve_indexed_file(file_id)
+    try:
+        updated = set_file_category(file_id, body.category_id)
+    except sqlite3.IntegrityError:
+        raise HTTPException(404, "That category no longer exists.") from None
+    if not updated:
+        raise HTTPException(404, "This file is no longer available.")
+    return {"id": file_id, "category_id": body.category_id}
 
 
 def resolve_indexed_file(file_id):
