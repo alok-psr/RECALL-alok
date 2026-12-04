@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Mic, Search, FolderOpen, FileText, FileImage, File, X,
-  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2 } from 'lucide-react';
+  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2, Tag, Settings2, Plus, Pencil } from 'lucide-react';
 import './workspace.css';
 import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
@@ -31,6 +31,14 @@ function App() {
   const [folderPath, setFolderPath] = useState('');
   const [folderId, setFolderId] = useState(null);
   const [folders, setFolders] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [categoryId, setCategoryId] = useState(null);
+  const [categoryError, setCategoryError] = useState('');
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [categoryName, setCategoryName] = useState('');
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [deletingCategory, setDeletingCategory] = useState(null);
+  const [libraryRevision, setLibraryRevision] = useState(0);
   const [libraryPage, setLibraryPage] = useState(null);
   const [libraryError, setLibraryError] = useState('');
   const [pageLoading, setPageLoading] = useState(false);
@@ -253,9 +261,81 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE}/categories`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then(setCategories)
+      .catch((error) => {
+        if (error.name !== 'AbortError') setCategoryError('Could not load your categories.');
+      });
+    return () => controller.abort();
+  }, []);
+
+  const categoryRequest = async (path, method, body) => {
+    const response = await fetch(`${API_BASE}${path}`, { method,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === 'string' ? error.detail : 'Could not save the change. Try again.');
+    }
+    return response.status === 204 ? null : response.json();
+  };
+
+  const saveCategory = async (event) => {
+    event.preventDefault();
+    const name = categoryName.trim();
+    if (!name || categoryBusy) return;
+    setCategoryError(''); setCategoryBusy(true);
+    try {
+      const saved = await categoryRequest(editingCategory ? `/categories/${editingCategory.id}` : '/categories',
+        editingCategory ? 'PATCH' : 'POST', {name});
+      setCategories((current) => [...current.filter((item) => item.id !== saved.id), saved]
+        .sort((a,b) => a.name.localeCompare(b.name)));
+      setCategoryName(''); setEditingCategory(null);
+    } catch (error) { setCategoryError(error.message); }
+    finally { setCategoryBusy(false); }
+  };
+
+  const deleteCategory = async (item) => {
+    setCategoryError(''); setCategoryBusy(true);
+    try {
+      await categoryRequest(`/categories/${item.id}`, 'DELETE');
+      setCategories((current) => current.filter((row) => row.id !== item.id));
+      if (categoryId === item.id) {
+        setCategoryId(null); setLibraryPage(null); clearSearch();
+      } else {
+        setSearchResults((current) => current.map((row) => row.categoryId === item.id
+          ? { ...row, categoryId: null } : row));
+        setSelectedResult((current) => current?.categoryId === item.id ? { ...current, categoryId: null } : current);
+      }
+      if (editingCategory?.id === item.id) { setEditingCategory(null); setCategoryName(''); }
+      setDeletingCategory(null);
+      setLibraryRevision((revision) => revision + 1);
+    } catch (error) { setCategoryError(error.message); }
+    finally { setCategoryBusy(false); }
+  };
+
+  const assignCategory = async (event, file) => {
+    const id = event.target.value ? Number(event.target.value) : null;
+    setCategoryBusy(true); setPreviewError('');
+    try {
+      await categoryRequest(`/file/${file.id}/category`, 'POST', { category_id: id });
+      const inScope = categoryId == null || (categoryId === 0 ? id == null : categoryId === id);
+      setSelectedResult((current) => current?.id === file.id ? (inScope ? { ...current, categoryId: id } : null) : current);
+      setSearchResults((current) => current.flatMap((row) => row.id !== file.id ? [row] : inScope ? [{ ...row, categoryId: id }] : []));
+      setLibraryRevision((revision) => revision + 1);
+    } catch (error) { setPreviewError(error.message); }
+    finally { setCategoryBusy(false); }
+  };
+
+  useEffect(() => {
     if (!folderId) return;
     const controller = new AbortController();
-    fetch(`${API_BASE}/library?folder_id=${folderId}`, { signal: controller.signal })
+    const filter = categoryId == null ? '' : `&category_id=${categoryId}`;
+    fetch(`${API_BASE}/library?folder_id=${folderId}${filter}`, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error();
         return response.json();
@@ -267,13 +347,14 @@ function App() {
         if (error.name !== 'AbortError') setLibraryError('Cannot read this folder. Check it is available or choose a different one.');
       });
     return () => controller.abort();
-  }, [folderId, indexStatus]);
+  }, [folderId, indexStatus, categoryId, libraryRevision]);
 
   const loadMore = async () => {
     if (libraryPage?.next_offset == null || pageLoading) return;
     setPageLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/library?folder_id=${folderId}&offset=${libraryPage.next_offset}`);
+      const filter = categoryId == null ? '' : `&category_id=${categoryId}`;
+      const response = await fetch(`${API_BASE}/library?folder_id=${folderId}&offset=${libraryPage.next_offset}${filter}`);
       if (!response.ok) throw new Error();
       const data = await response.json();
       setLibraryPage((current) => current === libraryPage
@@ -318,7 +399,7 @@ function App() {
         setFolders((rows) => rows.some((row) => row.id === data.folder.id) ? rows : [...rows,data.folder]);
         setFolderId(data.folder.id);
         setFolderPath(data.folder.path);
-        setLibraryPage(null);
+        setCategoryId(null); setLibraryPage(null);
         setIndexStatus('');
         setIndexProgress(null);
         setSearchResults([]);
@@ -380,7 +461,7 @@ function App() {
   };
 
   // ───── SEARCH ─────
-  const performSearch = async (e, mode = searchMode, value = searchQuery, targetFolder = folderId) => {
+  const performSearch = async (e, mode = searchMode, value = searchQuery, targetFolder = folderId, targetCategory = categoryId) => {
     if (e) e.preventDefault();
     const query = value.trim();
     if (!query || !targetFolder) return;
@@ -389,6 +470,7 @@ function App() {
     setSubmittedQuery(query); setSelectedResult(null);
     try {
       const params = new URLSearchParams({ q: query, folder_id: targetFolder, mode });
+      if (targetCategory != null) params.set('category_id',targetCategory);
       const res = await fetch(`${API_BASE}/search?${params}`);
       if (!res.ok) throw new Error();
       const data = await res.json();
@@ -396,7 +478,7 @@ function App() {
       if (data.visual_unavailable && mode !== 'text') setSearchWarning(
         mode === 'visual' ? 'No visual index yet. Re-index this folder or use Text.' : 'Text matches only',
       );
-      setHistory((entries) => addHistory(entries, { query, mode, folderId: targetFolder }));
+      setHistory((entries) => addHistory(entries, { query, mode, folderId: targetFolder, categoryId: targetCategory }));
       setSearchResults(data.results.map(normalizeFile));
     } catch { if (current === requestId.current) setSearchError('Search failed. Check that Recall is running and the folder is available.'); }
     finally { if (current === requestId.current) setIsSearching(false); }
@@ -411,9 +493,13 @@ function App() {
       if (!response.ok) throw new Error();
       const target = (await response.json()).find((folder) => folder.id === entry.folderId);
       if (!target) throw new Error();
-      setFolderId(target.id); setFolderPath(target.path); setLibraryPage(null); setScreen('library');
+      if (entry.categoryId > 0 && !categories.some((item) => item.id === entry.categoryId)) {
+        setHistoryError('That category no longer exists. Search from All files instead.'); return;
+      }
+      if (target.id !== folderId || entry.categoryId !== categoryId) setLibraryPage(null);
+      setFolderId(target.id); setFolderPath(target.path); setCategoryId(entry.categoryId); setScreen('library');
       setSearchQuery(entry.query); setSearchMode(entry.mode);
-      await performSearch(null, entry.mode, entry.query, target.id);
+      await performSearch(null, entry.mode, entry.query, target.id, entry.categoryId);
     } catch {
       setHistoryError('That search folder is unavailable. Choose a folder to start a new search.');
     }
@@ -452,12 +538,20 @@ function App() {
   const isImage = (name) => /^(png|jpe?g|webp|bmp|tiff?)$/.test(ext(name));
   const FileGlyph = ({name}) => isImage(name) ? <FileImage size={18}/> : ext(name) === 'pdf' ? <FileText size={18}/> : <File size={18}/>;
   const folderName = folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath;
+  const categoryLabel = categoryId === 0 ? 'Uncategorized' : categories.find((item) => item.id === categoryId)?.name || 'All files';
+  const chooseCategory = (id) => {
+    setScreen('library');
+    if (id !== categoryId) setLibraryPage(null);
+    setCategoryId(id); setSelectedResult(null); setLibraryError('');
+    if (screen === 'library' && submittedQuery && searchQuery.trim()) performSearch(null, searchMode, searchQuery, folderId, id);
+    else clearSearch();
+  };
   const activeResults = submittedQuery ? searchResults : (libraryPage?.results || []).map(normalizeFile);
   const switchFolder = (event) => {
     const folder = folders.find((item) => String(item.id) === event.target.value);
     if (!folder) return;
     try { window.localStorage.setItem('recall.folder',String(folder.id)); } catch { /* Session-only. */ }
-    clearSearch(); setFolderId(folder.id); setFolderPath(folder.path); setLibraryPage(null);
+    clearSearch(); setFolderId(folder.id); setFolderPath(folder.path); setCategoryId(null); setLibraryPage(null);
     setLibraryError(''); setIndexProgress(null); setIndexStatus(''); setScreen('library');
   };
 
@@ -466,8 +560,16 @@ function App() {
       <aside className="recall-sidebar" aria-label="Library navigation">
         <div className="recall-brand"><div className="recall-logo"><Library size={21}/></div><div><strong>Recall</strong><small>Local library</small></div></div>
         <p className="recall-label">Workspace</p>
-        <button type="button" className={`recall-nav ${screen === 'library' ? 'active' : ''}`} onClick={() => { setScreen('library'); clearSearch(); }}><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} onClick={() => chooseCategory(null)}><Library size={17}/> All files</button>
         <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} onClick={() => { setHistoryError(''); setScreen('history'); }}><History size={17}/> Search history</button>
+        <div className="recall-category-nav">
+          <div className="recall-category-heading"><span className="recall-label">Categories</span>
+            <button type="button" className="recall-icon-button" aria-label="Manage categories" title="Manage categories" onClick={() => setScreen('categories')}><Settings2 size={15}/></button>
+          </div>
+          {[...categories,{id:0,name:'Uncategorized'}].map((item) => <button type="button" key={item.id}
+            className={`recall-nav ${screen === 'library' && categoryId === item.id ? 'active' : ''}`}
+            onClick={() => chooseCategory(item.id)}><Tag size={15}/><span>{item.name}</span></button>)}
+        </div>
         <div className="recall-sidebar-foot"><LockKeyhole size={15}/> Files stay on this device</div>
       </aside>
 
@@ -490,7 +592,34 @@ function App() {
         </header>
 
         {pickerError && <div role="alert" className="recall-banner">{pickerError}</div>}
-        {screen === 'history' ? (
+        {screen === 'categories' ? (
+          <section className="recall-history" aria-label="Manage categories">
+            <header className="recall-results-header"><div><h1>Categories</h1><p>Organize Recall’s index without moving or renaming files on disk.</p></div></header>
+            <form className="recall-category-form" onSubmit={saveCategory}>
+              <label>{editingCategory ? 'Rename category' : 'New category'}
+                <input value={categoryName} maxLength={60} onChange={(event) => setCategoryName(event.target.value)} placeholder="e.g. College"/>
+              </label>
+              <button type="submit" className="recall-button primary" disabled={categoryBusy || !categoryName.trim()}>
+                {editingCategory ? <Pencil size={15}/> : <Plus size={15}/>} {editingCategory ? 'Save name' : 'Add category'}
+              </button>
+              {editingCategory && <button type="button" className="recall-button" onClick={() => { setEditingCategory(null); setCategoryName(''); }}>Cancel</button>}
+            </form>
+            {categoryError && <p role="alert" className="recall-banner">{categoryError}</p>}
+            <ul className="recall-category-list">
+              {categories.map((item) => <li key={item.id}>
+                <div className="recall-category-name"><Tag size={16}/><span>{item.name}</span></div>
+                {deletingCategory?.id === item.id ? <div className="recall-category-actions">
+                  <span className="recall-muted">Files will become uncategorized.</span>
+                  <button type="button" className="recall-button danger" onClick={() => deleteCategory(item)} disabled={categoryBusy}>Remove category</button>
+                  <button type="button" className="recall-button" onClick={() => setDeletingCategory(null)}>Cancel</button>
+                </div> : <div className="recall-category-actions">
+                  <button type="button" className="recall-icon-button" aria-label={`Rename ${item.name}`} onClick={() => { setCategoryError(''); setEditingCategory(item); setCategoryName(item.name); }}><Pencil size={15}/></button>
+                  <button type="button" className="recall-icon-button" aria-label={`Delete ${item.name}`} onClick={() => setDeletingCategory(item)}><Trash2 size={15}/></button>
+                </div>}
+              </li>)}
+            </ul>
+          </section>
+        ) : screen === 'history' ? (
           <section className="recall-history" aria-label="Search history">
             <header className="recall-results-header">
               <div><h1>Search history</h1><p>Your last 20 searches, stored on this device.</p></div>
@@ -550,7 +679,7 @@ function App() {
             <div className={`recall-content ${selectedResult ? 'with-preview' : ''}`}>
               <section className="recall-results" aria-label="Files">
                 <header className="recall-results-header">
-                  <div><h1>{submittedQuery ? 'Search results' : 'All files'}</h1>
+                  <div><h1>{submittedQuery ? (categoryId == null ? 'Search results' : `Search in ${categoryLabel}`) : categoryLabel}</h1>
                     <p>{submittedQuery ? (isSearching ? 'Searching…' : `${activeResults.length} ${activeResults.length === 1 ? 'match' : 'matches'}`) : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'}` : folderName}</p>
                   </div>
                   <div className="recall-segmented icon-segmented" aria-label="Result layout">
@@ -576,14 +705,14 @@ function App() {
                             <span className="recall-file-name" title={result.filename}>{result.filename}</span>
                             {result.excerpt && <span className="recall-excerpt"><Highlight value={result.excerpt} query={submittedQuery}/></span>}
                           </div>
-                          {result.matchType && <span className="recall-file-kind">{result.matchType}</span>}
+                          {(result.matchType || result.categoryId != null) && <span className="recall-file-kind">{result.matchType || categories.find((item) => item.id === result.categoryId)?.name}</span>}
                         </button>
                       ))}
                     </div>
                   ) : <div className="recall-empty compact">
                     <div className="recall-empty-icon"><Search size={23}/></div>
-                    <h2>{submittedQuery ? 'No matches' : 'No indexed files yet'}</h2>
-                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : 'Index this folder to browse and search its supported files.'}</p>
+                    <h2>{submittedQuery ? 'No matches' : categoryId == null ? 'No indexed files yet' : 'No files in this category'}</h2>
+                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : categoryId == null ? 'Index this folder to browse and search its supported files.' : 'Find a file in All files and assign a category in its preview.'}</p>
                   </div>}
                 {!submittedQuery && libraryPage?.next_offset != null && <div className="recall-pagination">
                   <button type="button" className="recall-button" disabled={pageLoading} onClick={loadMore}>{pageLoading ? 'Loading…' : 'Load more files'}</button>
@@ -600,6 +729,14 @@ function App() {
                     : <p className="recall-muted">Preview unavailable for this file type.</p>}
                 </div>
                 {previewError && <p role="alert" className="recall-banner">{previewError}</p>}
+                <div className="recall-preview-category">
+                  <label htmlFor="recall-file-category">Category</label>
+                  <select id="recall-file-category" className="recall-select" value={selectedResult.categoryId ?? ''}
+                    disabled={categoryBusy} onChange={(event) => assignCategory(event, selectedResult)}>
+                    <option value="">Uncategorized</option>
+                    {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </div>
                 <div className="recall-preview-actions">
                   {!isMobile && <><button className="recall-button primary" onClick={() => openResult(selectedResult)}><ArrowDownRight size={15}/> Open file</button>
                     <button className="recall-button" onClick={() => openResult(selectedResult,true)}>Show in folder</button></>}
