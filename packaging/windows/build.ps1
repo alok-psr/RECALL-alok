@@ -15,7 +15,7 @@ if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$') { throw 'Invalid version.' }
 $ToolsDirectory = (Resolve-Path $ToolsDirectory).Path
 $InnoCompiler = (Resolve-Path $InnoCompiler).Path
-foreach ($file in @('tesseract.exe', 'pdfinfo.exe', 'pdftoppm.exe', 'tessdata\eng.traineddata', 'tessdata\hin.traineddata')) {
+foreach ($file in @('tesseract.exe', 'pdfinfo.exe', 'pdftoppm.exe', 'tessdata\eng.traineddata', 'tessdata\hin.traineddata', 'MicrosoftEdgeWebView2Setup.exe')) {
   if (-not (Test-Path (Join-Path $ToolsDirectory $file) -PathType Leaf)) {
     throw "Missing build input: $file"
   }
@@ -31,12 +31,14 @@ try {
   Run $Python @('-m','venv','.release\windows-venv')
   $venv = (Resolve-Path '.release\windows-venv\Scripts\python.exe').Path
   Run $venv @('-m','pip','install','-r','backend\requirements-desktop.txt','pyinstaller==6.22.3')
+  $frontendDist = (Resolve-Path 'recall-frontend\dist').Path
   Run $venv @('-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','Recall',
     '--distpath','.release\frozen','--workpath','.release\work','--specpath','.release',
     '--paths','backend','--collect-submodules','uvicorn','--collect-all','webview',
-    '--add-data','recall-frontend\dist:recall-frontend\dist','--add-data',"${ToolsDirectory}:tools",
+    '--add-data',"${frontendDist}:recall-frontend\dist",'--add-data',"${ToolsDirectory}:tools",
     'backend\desktop.py')
-  Run '.release\frozen\Recall\Recall.exe' @('--check-runtime')
+  $check = Start-Process -FilePath '.release\frozen\Recall\Recall.exe' -ArgumentList '--check-runtime' -PassThru -Wait
+  if ($check.ExitCode -ne 0) { throw "Frozen Recall runtime check failed: $($check.ExitCode)" }
   Run $InnoCompiler @("/DVersion=$Version",'packaging\windows\Recall.iss')
   Get-FileHash '.release\installers\Recall-Setup-x64.exe' -Algorithm SHA256
 } finally { Pop-Location }

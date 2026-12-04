@@ -1,0 +1,105 @@
+name: Recall desktop beta
+on:
+  push:
+    branches: [release/desktop-beta]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build installer with pinned Windows OCR/PDF tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          $prefix = Join-Path $env:RUNNER_TEMP 'recall-ocr'
+          $tools = Join-Path $env:RUNNER_TEMP 'recall-tools'
+          ./packaging/windows/stage-tools.ps1 -Prefix $prefix -ToolsDirectory $tools
+          ./packaging/windows/build.ps1 -ToolsDirectory $tools -InnoCompiler $compiler -Version '1.0.0-beta.3'
+      - name: Install the EXE and verify the native app renders
+        shell: pwsh
+        run: ./packaging/windows/smoke-install.ps1 -Installer '.release/installers/Recall-Setup-x64.exe'
+      - name: Write installer checksum
+        shell: pwsh
+        run: |
+          Set-Location '.release/installers'
+          $sha = (Get-FileHash 'Recall-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  Recall-Setup-x64.exe" | Set-Content -Encoding ascii 'Recall-Setup-x64.exe.sha256'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Recall-windows-x64
+          path: .release/installers/Recall-Setup-x64.exe*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Flatpak build and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder xauth xvfb x11-utils dbus-x11 libgtk-3-bin
+      - name: Build and install Linux Flatpak
+        run: |
+          bash packaging/flatpak/build.sh
+          flatpak install --user --noninteractive --reinstall .release/installers/Recall-linux-x86_64.flatpak
+          flatpak run --user io.github.alok_psr.Recall//beta --check-runtime
+      - name: Verify installed Linux launcher
+        run: dbus-run-session -- xvfb-run -a bash packaging/flatpak/smoke-window.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Recall-linux-x86_64
+          path: .release/installers/Recall-linux-x86_64.flatpak*
+          if-no-files-found: error
+
+  publish-beta:
+    if: github.repository == 'alok-psr/RECALL-alok' && github.ref == 'refs/heads/release/desktop-beta'
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Recall-*
+          merge-multiple: true
+          path: assets
+      - name: Verify both checksums and publish desktop beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          cd assets
+          sha256sum --check Recall-Setup-x64.exe.sha256
+          sha256sum --check Recall-linux-x86_64.flatpak.sha256
+          gh release create v1.0.0-beta.3 Recall-Setup-x64.exe Recall-Setup-x64.exe.sha256 Recall-linux-x86_64.flatpak Recall-linux-x86_64.flatpak.sha256 \
+            --target "$BUILD_SHA" --prerelease --title "Recall desktop beta 3" \
+            --notes "Windows x64 setup and Linux x86_64 Flatpak. Both run text/OCR search locally and passed installation and launch checks in CI. The Windows installer is unsigned and can fetch Microsoft WebView2 if it is missing. Optional CLIP visual search is not bundled. This is a preview, not the final v1 release."
