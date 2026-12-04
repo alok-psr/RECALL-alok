@@ -5,39 +5,113 @@
   "runtime-version": "50",
   "sdk": "org.gnome.Sdk",
   "command": "recall",
-  "finish-args": ["--socket=wayland", "--socket=fallback-x11", "--share=ipc", "--device=dri"],
-  "cleanup": ["/include", "/lib/pkgconfig", "/share/man", "*.la", "*.a"],
+  "finish-args": [
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--share=ipc",
+    "--device=dri"
+  ],
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/share/man",
+    "*.la",
+    "*.a"
+  ],
   "modules": [
     {
       "name": "leptonica",
       "buildsystem": "cmake-ninja",
-      "config-opts": ["-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_PROG=OFF", "-DBUILD_SHARED_LIBS=ON"],
-      "sources": [{"type": "archive", "url": "https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz", "sha256": "c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7"}]
+      "config-opts": [
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DBUILD_PROG=OFF",
+        "-DBUILD_SHARED_LIBS=ON"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz",
+          "sha256": "c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7"
+        }
+      ],
+      "builddir": true
     },
     {
       "name": "tesseract",
       "buildsystem": "cmake-ninja",
-      "config-opts": ["-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_TRAINING_TOOLS=OFF", "-DBUILD_TESTS=OFF"],
-      "sources": [
-        {"type": "archive", "url": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.3", "archive-type": "tar-gzip", "sha256": "9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884"},
-        {"type": "file", "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata", "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"},
-        {"type": "file", "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/hin.traineddata", "sha256": "4c73ffc59d497c186b19d1e90f5d721d678ea6b2e277b719bee4e2af12271825"}
+      "config-opts": [
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DBUILD_TRAINING_TOOLS=OFF",
+        "-DBUILD_TESTS=OFF"
       ],
-      "post-install": [
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.3",
+          "archive-type": "tar-gzip",
+          "sha256": "9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884"
+        }
+      ],
+      "builddir": true
+    },
+    {
+      "name": "tesseract-training-data",
+      "buildsystem": "simple",
+      "build-commands": [
         "install -Dm644 eng.traineddata /app/share/tessdata/eng.traineddata",
         "install -Dm644 hin.traineddata /app/share/tessdata/hin.traineddata"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+          "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+        },
+        {
+          "type": "file",
+          "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/hin.traineddata",
+          "sha256": "4c73ffc59d497c186b19d1e90f5d721d678ea6b2e277b719bee4e2af12271825"
+        }
       ]
     },
     {
-      "name": "poppler-data", "buildsystem": "simple",
-      "build-commands": ["make install prefix=/app"],
-      "sources": [{"type": "archive", "url": "https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz", "sha256": "c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74"}]
+      "name": "poppler-data",
+      "buildsystem": "simple",
+      "build-commands": [
+        "make install prefix=/app"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz",
+          "sha256": "c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74"
+        }
+      ]
     },
     {
       "name": "poppler",
       "buildsystem": "cmake-ninja",
-      "config-opts": ["-DCMAKE_INSTALL_LIBDIR=/app/lib", "-DENABLE_UTILS=ON", "-DBUILD_GTK_TESTS=OFF", "-DBUILD_CPP_TESTS=OFF", "-DENABLE_CPP=OFF", "-DENABLE_BOOST=OFF", "-DENABLE_GLIB=OFF", "-DENABLE_GOBJECT_INTROSPECTION=OFF", "-DENABLE_LIBOPENJPEG=openjpeg2", "-DENABLE_QT5=OFF", "-DENABLE_QT6=OFF"],
-      "sources": [{"type": "archive", "url": "https://poppler.freedesktop.org/poppler-26.11.0.tar.xz", "sha256": "41c32680160addf5a8dd7a830e4869c01e9f6bee1abb91e44fabd1ba9d7828fb"}]
+      "config-opts": [
+        "-DCMAKE_INSTALL_LIBDIR=/app/lib",
+        "-DENABLE_UTILS=ON",
+        "-DBUILD_GTK_TESTS=OFF",
+        "-DBUILD_CPP_TESTS=OFF",
+        "-DENABLE_CPP=OFF",
+        "-DENABLE_BOOST=OFF",
+        "-DENABLE_GLIB=OFF",
+        "-DENABLE_GOBJECT_INTROSPECTION=OFF",
+        "-DENABLE_LIBOPENJPEG=openjpeg2",
+        "-DENABLE_QT5=OFF",
+        "-DENABLE_QT6=OFF"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://poppler.freedesktop.org/poppler-26.11.0.tar.xz",
+          "sha256": "41c32680160addf5a8dd7a830e4869c01e9f6bee1abb91e44fabd1ba9d7828fb"
+        }
+      ],
+      "builddir": true
     },
     {
       "name": "recall",
@@ -51,7 +125,12 @@
         "install -Dm644 io.github.alok_psr.Recall.metainfo.xml /app/share/metainfo/io.github.alok_psr.Recall.metainfo.xml",
         "install -Dm644 io.github.alok_psr.Recall.svg /app/share/icons/hicolor/scalable/apps/io.github.alok_psr.Recall.svg"
       ],
-      "sources": [{"type": "dir", "path": "inputs"}]
+      "sources": [
+        {
+          "type": "dir",
+          "path": "inputs"
+        }
+      ]
     }
   ]
 }
