@@ -280,33 +280,18 @@ function App() {
     if (!searchQuery.trim() || !folderId) return;
     setIsSearching(true); setSearchError(''); setSearchResults([]);
     try {
-      if (searchMode === 'text') {
-        const res = await fetch(`${API_BASE}/ocr_search?qry=${encodeURIComponent(searchQuery)}&folder_id=${folderId}`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        const normalized = (data || []).map((i) => ({
-          id: i.id,
-          path: i.file_path,
-          filename: i.file_path.split('/').pop(),
-          matchType: 'text',
-        }));
-        setTimeout(() => setSearchResults(normalized), 50);
-      } else {
-        const res = await fetch(`${API_BASE}/full_search?qry=${encodeURIComponent(searchQuery)}&folder_id=${folderId}`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        const clipPaths = new Set(data.clip_path || []);
-        const ocrPaths = new Set(data.ocr_path || []);
-        const normalized = (data.files || []).map(({ id, file_path: p }) => ({
-          id,
-          path: p,
-          filename: p.split('/').pop(),
-          matchType: clipPaths.has(p) && ocrPaths.has(p) ? 'both' : clipPaths.has(p) ? 'visual' : 'text',
-        }));
-        const order = { both: 0, visual: 1, text: 2 };
-        normalized.sort((a, b) => order[a.matchType] - order[b.matchType]);
-        setTimeout(() => setSearchResults(normalized), 50);
-      }
+      const mode = searchMode === 'smart' ? 'all' : 'text';
+      const params = new URLSearchParams({ q: searchQuery, folder_id: folderId, mode });
+      const res = await fetch(`${API_BASE}/search?${params}`);
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setSearchResults(data.results.map((row) => ({
+        id: row.id,
+        path: row.file_path,
+        filename: row.file_path.split(/[\\/]/).pop(),
+        matchType: row.match_type,
+        excerpt: row.excerpt,
+      })));
     } catch { setSearchError('Search failed. Check terminal for backend issues.'); }
     finally { setIsSearching(false); }
   };

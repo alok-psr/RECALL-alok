@@ -1,23 +1,51 @@
 import json
-from pathlib import Path
+import logging
 
-from db.db_utils import get_all_files, search_files_ocr
+from db.db_utils import get_visual_candidates, search_files_ocr
 from models.CLIP import text_embedding
 from process_folder.process_ocr import CACHE_VERSION
 
+logger = logging.getLogger(__name__)
 
-def fullProcess(qry, folder_path):
-    root = Path(folder_path)
-    entries = [row for row in get_all_files() if Path(row["file_path"]).is_relative_to(root)
-               and row["embedding_model"] == CACHE_VERSION and row["embedding"]]
-    clip_path = []
-    if entries:
-        query = text_embedding(qry)
-        scored = []
-        for row in entries:
-            vector = json.loads(row["embedding"])
-            if len(vector) == len(query):
-                scored.append((sum(a*b for a, b in zip(query, vector)), row["file_path"]))
-        clip_path = [path for score, path in sorted(scored, reverse=True)[:30] if score >= 0.20]
-    ocr_path = [row["file_path"] for row in search_files_ocr(qry)]
-    return {"clip_path": clip_path, "ocr_path": ocr_path}
+
+def ranked_search(query, root, mode="all", visual_threshold=0.20):
+    text = search_files_ocr(query, root) if mode != "visual" else []
+    visual = []
+    visual_unavailable = False
+    if mode != "text":
+        candidates = get_visual_candidates(root, CACHE_VERSION)
+        if candidates:
+            try:
+                encoded = text_embedding(query)
+                for row in candidates:
+                    try:
+                        vector = json.loads(row["embedding"])
+                        if len(vector) == len(encoded):
+                            score = sum(a * b for a, b in zip(encoded, vector))
+                            if score >= visual_threshold:
+                                visual.append((score, row))
+                    except (ValueError, TypeError):
+                        continue
+                visual.sort(key=lambda item: (-item[0], item[1]["id"]))
+            except Exception:
+                logger.exception("Visual query failed")
+                visual_unavailable = True
+        else:
+            visual_unavailable = True
+    results = {}
+    for name, rows, weight in (("text", text, 1.25),
+                               ("visual", [row for _, row in visual[:50]], 1.0)):
+        for rank, row in enumerate(rows, 1):
+            item = results.setdefault(row["id"], {
+                "id": row["id"], "file_path": row["file_path"], "match_type": name,
+                "excerpt": None, "rank": 0.0,
+            })
+            if item["match_type"] != name:
+                item["match_type"] = "both"
+            if name == "text":
+                item["excerpt"] = row["excerpt"]
+            item["rank"] += weight / (10 + rank)
+    ordered = sorted(results.values(), key=lambda item: (-item["rank"], item["id"]))
+    for item in ordered:
+        item.pop("rank")
+    return ordered, visual_unavailable

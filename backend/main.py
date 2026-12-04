@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
-from typing import List
+from typing import List, Literal
 from pathlib import Path
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -184,24 +184,17 @@ def scoped_results(rows, root):
 @app.get("/ocr_search")
 def ocr_search(qry: str, folder_id: int):
     root = approved_root(folder_id)
-    return scoped_results(search_files_ocr(qry), root)
+    return scoped_results(search_files_ocr(qry, root), root)
 
 
-@app.get("/full_search")
-def full_search(qry: str, folder_id: int):
-    from process import fullProcess
+@app.get("/search")
+def search(q: str, folder_id: int, mode: Literal["all", "text", "visual"] = "all"):
+    from process import ranked_search
     root = approved_root(folder_id)
-    try:
-        response = fullProcess(qry, str(root))
-        matches = set(response["clip_path"]) | set(response["ocr_path"])
-        files = scoped_results([r for r in get_all_files() if r["file_path"] in matches], root)
-        allowed = {row["file_path"] for row in files}
-        return {"files": files,
-                "clip_path": [p for p in response["clip_path"] if p in allowed],
-                "ocr_path": [p for p in response["ocr_path"] if p in allowed]}
-    except Exception:
-        logger.exception("Visual search failed")
-        raise HTTPException(503, "Visual search is unavailable. Try text search.") from None
+    if not q.strip() or len(q) > 180:
+        raise HTTPException(422, "Enter a search between 1 and 180 characters.")
+    rows, visual_unavailable = ranked_search(q, root, mode)
+    return {"results": scoped_results(rows, root)[:50], "visual_unavailable": visual_unavailable}
 
 
 @app.get("/file/{file_id}")
