@@ -33,10 +33,14 @@ function App() {
   const [indexProgress, setIndexProgress] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchMode, setSearchMode] = useState('text');
+  const [searchMode, setSearchMode] = useState(isMobile ? 'text' : 'all');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [searchError, setSearchError] = useState('');
+  const [searchWarning, setSearchWarning] = useState('');
+  const [pickerError, setPickerError] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const requestId = useRef(0);
 
   const [selectedResult, setSelectedResult] = useState(null);
   const [isListening, setIsListening] = useState(false);
@@ -217,15 +221,67 @@ function App() {
     startBrowserRecognition();
   };
 
+  useEffect(() => {
+    if (isMobile) return;
+    const controller = new AbortController();
+    const id = window.localStorage.getItem('recall.folder');
+    if (id) {
+      fetch(`${API_BASE}/folders`, { signal: controller.signal })
+        .then((response) => (response.ok ? response.json() : []))
+        .then((folders) => {
+          const remembered = folders.find((item) => String(item.id) === id);
+          if (remembered) {
+            setFolderId((current) => current ?? remembered.id);
+            setFolderPath((current) => current || remembered.path);
+          }
+        }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedResult) return;
+    const key = (event) => {
+      if (event.key === 'Escape') setSelectedResult(null);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [selectedResult]);
+
+  const openResult = async (result, reveal = false) => {
+    setPreviewError('');
+    try {
+      const response = await fetch(`${API_BASE}/file/${result.id}/open?reveal=${reveal}`, { method: 'POST' });
+      if (!response.ok) {
+        const body = await response.json();
+        throw new Error(body.detail);
+      }
+    } catch (error) {
+      setPreviewError(error.message || 'Could not open the file.');
+    }
+  };
+
   // ───── FOLDER PICKER (desktop only) ─────
   const pickFolder = async () => {
+    setPickerError('');
     try {
       const res = await fetch(`${API_BASE}/pick_folder`, { method: 'POST' });
       if (!res.ok) throw new Error();
       const data = await res.json();
-      if (data.folder) { setFolderId(data.folder.id); setFolderPath(data.folder.path); setIndexStatus(''); }
+      if (data.folder) {
+        window.localStorage.setItem('recall.folder', String(data.folder.id));
+        requestId.current += 1;
+        setFolderId(data.folder.id);
+        setFolderPath(data.folder.path);
+        setIndexStatus('');
+        setIndexProgress(null);
+        setSearchResults([]);
+        setSearchWarning('');
+        setSearchError('');
+        setIsSearching(false);
+      }
     } catch {
-      alert('Error selecting folder. Ensure backend is running.');
+      setPickerError('Could not open the desktop folder picker. Check that Recall is running.');
     }
   };
 
@@ -275,16 +331,20 @@ function App() {
   };
 
   // ───── SEARCH ─────
-  const performSearch = async (e) => {
+  const performSearch = async (e, mode = searchMode) => {
     if (e) e.preventDefault();
     if (!searchQuery.trim() || !folderId) return;
-    setIsSearching(true); setSearchError(''); setSearchResults([]);
+    const current = ++requestId.current;
+    setIsSearching(true); setSearchError(''); setSearchWarning(''); setSearchResults([]);
     try {
-      const mode = searchMode === 'smart' ? 'all' : 'text';
       const params = new URLSearchParams({ q: searchQuery, folder_id: folderId, mode });
       const res = await fetch(`${API_BASE}/search?${params}`);
       if (!res.ok) throw new Error();
       const data = await res.json();
+      if (current !== requestId.current) return;
+      if (data.visual_unavailable && mode !== 'text') setSearchWarning(
+        mode === 'visual' ? 'No visual index is available. Re-index this folder or choose Text.' : 'Showing text matches. No visual index is available for this folder.',
+      );
       setSearchResults(data.results.map((row) => ({
         id: row.id,
         path: row.file_path,
@@ -292,8 +352,8 @@ function App() {
         matchType: row.match_type,
         excerpt: row.excerpt,
       })));
-    } catch { setSearchError('Search failed. Check terminal for backend issues.'); }
-    finally { setIsSearching(false); }
+    } catch { if (current === requestId.current) setSearchError('Search failed. Check that Recall is running and the folder is available.'); }
+    finally { if (current === requestId.current) setIsSearching(false); }
   };
 
   const getFileIcon = (filename) => {
@@ -320,12 +380,13 @@ function App() {
     both:   { label: 'Both',   icon: <Sparkles className="h-2.5 w-2.5" />, style: 'bg-[#6366f1]/15 text-[#a5b4fc] border-[#6366f1]/35' },
   };
 
-  const ResultCard = ({ result }) => {
+  const renderResultCard = (result) => {
     const tag = matchTag[result.matchType];
     return (
-      <div
-        onClick={() => setSelectedResult(result)}
-        className="group relative flex h-44 cursor-pointer flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[rgba(16,20,32,0.7)] backdrop-blur-md transition-all duration-150 hover:border-[#007bff]/40 hover:shadow-[0_0_24px_rgba(0,123,255,0.12)]"
+      <button
+        type="button" key={result.id} data-search-result
+        onClick={() => { setPreviewError(''); setSelectedResult(result); }}
+        className="group relative flex h-48 text-left focus-visible:outline focus-visible:outline-[#5eb0ff] cursor-pointer flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[rgba(16,20,32,0.7)] backdrop-blur-md transition-all duration-150 hover:border-[#007bff]/40 hover:shadow-[0_0_24px_rgba(0,123,255,0.12)]"
       >
         {result.matchType && (
           <div className={`absolute left-2 top-2 z-10 flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${tag.style}`}>
@@ -336,7 +397,7 @@ function App() {
           {isImageFile(result.filename) ? (
             <img
               src={`${API_BASE}/file/${result.id}`}
-              alt={result.filename}
+              alt="" loading="lazy"
               className="max-h-full max-w-full object-contain"
               onError={(e) => { e.target.style.display = 'none'; }}
             />
@@ -346,13 +407,15 @@ function App() {
         </div>
         <div className="border-t border-white/[0.06] p-2.5 transition-colors duration-150 group-hover:bg-[#007bff]/[0.04]">
           <p className="truncate font-mono text-xs text-[#9ca3af]" title={result.filename}>{result.filename}</p>
+          {result.excerpt && <p className="mt-1 line-clamp-2 text-xs text-white/70">{result.excerpt}</p>}
         </div>
-      </div>
+      </button>
     );
   };
 
   const backToSearchMenu = () => {
-    setSelectedResult(null); setSearchQuery(''); setSearchResults([]); setSearchError(''); setIsSearching(false);
+    requestId.current += 1;
+    setSelectedResult(null); setSearchQuery(''); setSearchResults([]); setSearchError(''); setSearchWarning(''); setIsSearching(false);
     requestAnimationFrame(() => searchInputRef.current?.focus());
   };
 
@@ -370,7 +433,7 @@ function App() {
         <div className="relative z-10 mx-auto w-full max-w-2xl px-6 pb-20 pt-14" style={{ animation: 'fadeIn 0.2s ease' }}>
           <header className="mb-10 text-center sm:text-left">
             <h1 className="text-2xl font-bold tracking-tight text-white">Recall</h1>
-            <p className="mt-1 text-sm text-[#9ca3af]">Find anything in your files — instantly.</p>
+            <p className="mt-1 text-sm text-[#9ca3af]">Find your PDFs, scans, and photos by what’s inside.</p>
           </header>
 
           <div className={`${glassPanel} p-8 sm:p-10`}>
@@ -418,6 +481,7 @@ function App() {
               )}
             </div>
 
+            {pickerError && <p role="alert" className="mt-4 text-sm text-red-400">{pickerError}</p>}
             {/* desktop: show folder path + index button */}
             {!isMobile && folderPath && (
               <div className="mt-8 space-y-4" style={{ animation: 'fadeSlideIn 0.2s ease' }}>
@@ -431,7 +495,7 @@ function App() {
                     disabled={isIndexing}
                     className="rounded-full bg-[#007bff] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_4px_16px_rgba(0,123,255,0.25)] transition hover:bg-[#0066dd] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {isIndexing ? 'Indexing…' : indexStatus === 'done' ? 'Done ✓' : 'Index folder'}
+                    {isIndexing ? 'Indexing…' : indexStatus === 'done' ? 'Re-index folder' : 'Index folder'}
                   </button>
                   <button
                     type="button"
@@ -516,7 +580,13 @@ function App() {
                   <input
                     ref={searchInputRef}
                     type="text"
-                    autoFocus
+                    autoFocus aria-label="Search indexed files" maxLength={180}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowDown' && searchResults.length) {
+                        event.preventDefault();
+                        document.querySelector('[data-search-result]')?.focus();
+                      }
+                    }}
                     value={searchQuery}
                     onChange={(e) => {
                       if (voiceError) setVoiceError('');
@@ -547,6 +617,7 @@ function App() {
                   <button
                     type="button"
                     onClick={handleMicClick}
+                    aria-label="Voice input"
                     disabled={isTranscribing}
                     className={`absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl border transition disabled:cursor-wait disabled:opacity-60 ${isListening || isTranscribing ? 'voice-mic-active border-[#007bff] bg-[#007bff]/25 text-white shadow-[0_0_20px_rgba(0,123,255,0.55)]' : 'border-white/[0.1] bg-[#12151f] text-[#007bff] hover:border-[#007bff]/30'}`}
                   >
@@ -581,37 +652,28 @@ function App() {
               )}
             </form>
 
-            {/* mode toggle — hide Full Scan on mobile */}
-            <div className="mt-5 inline-flex rounded-full border border-white/[0.08] bg-[rgba(12,14,22,0.6)] p-1 backdrop-blur-md">
-              {!isMobile && (
-                <button
-                  type="button"
-                  onClick={() => setSearchMode('smart')}
-                  className={`rounded-full px-5 py-2 text-sm font-semibold transition ${searchMode === 'smart' ? 'bg-[#007bff] text-white shadow-[0_4px_14px_rgba(0,123,255,0.35)]' : 'text-[#9ca3af] hover:text-white'}`}
-                >
-                  Full Scan
+            <div aria-label="Search filters" className="mt-5 inline-flex gap-1 rounded-full border border-white/10 p-1">
+              {(isMobile ? ['text'] : ['all', 'text', 'visual']).map((mode) => (
+                <button key={mode} type="button" aria-pressed={searchMode === mode}
+                  onClick={() => { setSearchMode(mode); if (searchQuery.trim()) performSearch(null, mode); }}
+                  className={`rounded-full px-5 py-2 text-sm ${searchMode === mode ? 'bg-[#007bff] text-white' : 'text-[#9ca3af] hover:text-white'}`}>
+                  {mode[0].toUpperCase() + mode.slice(1)}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSearchMode('text')}
-                className={`rounded-full px-5 py-2 text-sm font-semibold transition ${searchMode === 'text' ? 'bg-[#007bff] text-white shadow-[0_4px_14px_rgba(0,123,255,0.35)]' : 'text-[#9ca3af] hover:text-white'}`}
-              >
-                Scan docs
-              </button>
+              ))}
             </div>
+            {searchWarning && <p role="status" className="mt-3 text-sm text-amber-200">{searchWarning}</p>}
           </div>
 
           {showSearchHero && (
             <div className={`${glassPanel} mx-auto mt-10 w-full max-w-2xl p-8 sm:p-10`} style={{ animation: 'fadeSlideIn 0.25s ease' }}>
               <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-[#007bff]/15 shadow-[0_0_48px_rgba(0,123,255,0.4)] ring-1 ring-[#007bff]/30">
-                {searchMode === 'smart' ? <Camera className="h-9 w-9 text-[#007bff]" strokeWidth={1.5} /> : <FileText className="h-9 w-9 text-[#007bff]" strokeWidth={1.5} />}
+                {searchMode !== 'text' ? <Camera className="h-9 w-9 text-[#007bff]" strokeWidth={1.5} /> : <FileText className="h-9 w-9 text-[#007bff]" strokeWidth={1.5} />}
               </div>
               <h2 className="text-center text-2xl font-bold text-white">
-                {searchMode === 'smart' ? 'Ready to scan images' : 'Ready to scan documents'}
+                {searchMode !== 'text' ? 'Ready to scan images' : 'Ready to scan documents'}
               </h2>
               <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-[#9ca3af]">
-                {searchMode === 'smart'
+                {searchMode !== 'text'
                   ? 'Use natural language to find files by visual content.'
                   : 'Search inside text and OCR across your files.'}
               </p>
@@ -648,7 +710,7 @@ function App() {
               <div className="mt-10 text-center font-mono text-sm text-red-400">{searchError}</div>
             ) : searchResults.length > 0 ? (
               <div className="grid grid-cols-2 gap-3 pb-8 sm:grid-cols-3 md:grid-cols-4" style={{ animation: 'fadeIn 0.2s ease' }}>
-                {searchResults.map((result, idx) => <ResultCard key={idx} result={result} />)}
+                {searchResults.map(renderResultCard)}
               </div>
             ) : searchQuery && !isSearching ? (
               <div className="mt-20 text-center font-mono text-sm text-[#9ca3af]/80">No results found.</div>
@@ -659,21 +721,28 @@ function App() {
 
       {/* ── PREVIEW ── */}
       {selectedResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0c14]/92 backdrop-blur-md" style={{ animation: 'fadeIn 0.15s ease' }}>
-          <button type="button" onClick={() => setSelectedResult(null)} className="absolute right-6 top-6 rounded-lg p-2 text-[#9ca3af] transition hover:bg-white/5 hover:text-white">
+        <div role="dialog" aria-modal="true" aria-label={selectedResult.filename} className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0c14]/92 backdrop-blur-md" style={{ animation: 'fadeIn 0.15s ease' }}>
+          <button autoFocus aria-label="Close preview" type="button" onClick={() => setSelectedResult(null)} className="absolute right-6 top-6 rounded-lg p-2 text-[#9ca3af] transition hover:bg-white/5 hover:text-white">
             <X className="h-6 w-6" />
           </button>
           <div className="flex h-[80vh] w-full max-w-4xl flex-col px-6">
             <div className="mb-4 self-start break-all rounded-xl border border-[#007bff]/25 bg-[#007bff]/10 px-4 py-2 font-mono text-xs text-[#5eb0ff]">
               {selectedResult.path}
             </div>
+            {!isMobile && (
+              <div className="mb-3 flex flex-wrap gap-3 text-sm">
+                <button type="button" className="underline" onClick={() => openResult(selectedResult)}>Open file</button>
+                <button type="button" className="underline" onClick={() => openResult(selectedResult, true)}>Show in folder</button>
+              </div>
+            )}
+            {previewError && <p role="alert" className="mb-2 text-sm text-red-400">{previewError}</p>}
             <div className="flex flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#080a12]/90 p-8">
               {isImageFile(selectedResult.filename) ? (
                 <img
                   src={`${API_BASE}/file/${selectedResult.id}`}
                   alt={selectedResult.filename}
                   className="max-h-full max-w-full object-contain"
-                  onError={(e) => { e.target.style.display = 'none'; }}
+                  onError={(e) => { e.target.style.display = 'none'; setPreviewError('This image is no longer available.'); }}
                 />
               ) : isPdfFile(selectedResult.filename) ? (
                 <iframe src={`${API_BASE}/file/${selectedResult.id}`} title={selectedResult.filename} className="h-full w-full" />

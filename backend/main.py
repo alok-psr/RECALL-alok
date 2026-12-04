@@ -197,8 +197,7 @@ def search(q: str, folder_id: int, mode: Literal["all", "text", "visual"] = "all
     return {"results": scoped_results(rows, root)[:50], "visual_unavailable": visual_unavailable}
 
 
-@app.get("/file/{file_id}")
-def serve_file(file_id: int):
+def resolve_indexed_file(file_id):
     row = get_file(file_id)
     roots = []
     for folder in get_folders():
@@ -209,7 +208,33 @@ def serve_file(file_id: int):
     path = contained_file(row["file_path"], roots) if row else None
     if not path:
         raise HTTPException(404, "This file is no longer available.")
-    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
+    return path
+
+
+@app.get("/file/{file_id}")
+def serve_file(file_id: int):
+    return FileResponse(resolve_indexed_file(file_id), headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/file/{file_id}/open")
+def open_file(file_id: int, reveal: bool = False):
+    path = resolve_indexed_file(file_id)
+    try:
+        system = platform.system()
+        if system == "Windows":
+            if reveal:
+                subprocess.Popen(["explorer", "/select,", str(path)])
+            else:
+                os.startfile(str(path))
+        elif system == "Darwin":
+            subprocess.Popen(["open", "-R", str(path)] if reveal else ["open", str(path)])
+        else:
+            if not shutil.which("xdg-open") or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+                raise OSError("No desktop opener")
+            subprocess.Popen(["xdg-open", str(path.parent if reveal else path)])
+    except OSError:
+        raise HTTPException(503, "A desktop file opener is unavailable.") from None
+    return {"launched": True}
 
 
 @app.post("/upload")
