@@ -1071,6 +1071,15 @@ function App() {
                 ? 'Indexing in the background…'
                 : indexStatus === 'done' ? finishedIndex
                 : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'} in this view` : 'Local library'}</span>
+              {indexStatus === 'done' && indexProgress?.visual_unavailable &&
+                <span role="status">Visual search couldn’t start. Text search is available. Check the model setup before re-indexing.</span>}
+              {indexStatus === 'done' && indexProgress?.failures?.length > 0 &&
+                <details className="recall-index-failures">
+                  <summary>View skipped files</summary>
+                  <ul>{indexProgress.failures.map(({ name, reason }, index) =>
+                    <li key={index}><strong>{name}</strong><span>{reason}</span></li>)}</ul>
+                  {indexProgress.failed > indexProgress.failures.length && <span>Showing the first {indexProgress.failures.length} issues.</span>}
+                </details>}
               {indexStatus === 'error' && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()}>Retry indexing</button>}
               <small><LockKeyhole size={12}/> On this device</small>
             </footer>

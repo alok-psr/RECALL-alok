@@ -50,7 +50,18 @@ def process_folder_ocr(folder_path, *, progress=None, visual=False, should_stop=
             if path.suffix.lower() in SUPPORTED_EXTENSIONS | PDF_EXTENSIONS and not path.is_symlink():
                 files.append(path)
     report = dict(total=len(files), processed=0, indexed=0, unchanged=0,
-                  failed=len(scan_errors), removed=0, visual_unavailable=False)
+                  failed=len(scan_errors), removed=0, visual_unavailable=False, failures=[])
+    def remember_failure(path, reason):
+        if len(report["failures"]) >= 20:
+            return
+        try:
+            name = Path(path).relative_to(root).as_posix()
+        except (TypeError, ValueError):
+            name = "."
+        report["failures"] = [*report["failures"], {"name": name, "reason": reason}]
+
+    for error in scan_errors:
+        remember_failure(error.filename, "Could not read this folder.")
     seen = {str(path) for path in files}
     if progress:
         progress(report)
@@ -78,6 +89,10 @@ def process_folder_ocr(folder_path, *, progress=None, visual=False, should_stop=
             report["indexed"] += 1
         except Exception:
             report["failed"] += 1
+            reason = "Could not read this file."
+            if path.suffix.lower() in PDF_EXTENSIONS:
+                reason = "Could not read this PDF. It may be damaged or password-protected."
+            remember_failure(path, reason)
         finally:
             report["processed"] += 1
             if progress:

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+export PYWEBVIEW_GUI=gtk
+export GTK_USE_PORTAL=1
+# This text-only bundle serves its UI on loopback and has no host-network
+# permission. Do not ask the host network/proxy portals about that local URL.
+export GIO_USE_NETWORK_MONITOR=base
+export GIO_USE_PROXY_RESOLVER=dummy
+export TESSDATA_PREFIX=/app/share/tessdata
+export PYTHONPATH=/app/lib/recall-python
+exec /usr/bin/python3 /app/share/recall/backend/desktop.py "$@"

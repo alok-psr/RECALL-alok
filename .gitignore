@@ -37,3 +37,15 @@ backend/uploads/
 backend/venv/
 
 .venv/
+
+# Local OCR indexes and SQLite sidecars are never release assets.
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+/build/
+/.release/

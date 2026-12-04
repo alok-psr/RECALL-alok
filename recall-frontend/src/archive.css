@@ -336,3 +336,9 @@
   }
 }
 @keyframes recall-index-discover { from { transform: translateX(0); } to { transform: translateX(203%); } }
+
+.recall-index-failures { max-width: min(100%, 400px); }
+.recall-index-failures summary { cursor: pointer; color: var(--r-accent); }
+.recall-index-failures ul { max-height: 120px; overflow: auto; padding-left: 18px; margin: 6px 0; }
+.recall-index-failures li { overflow-wrap: anywhere; margin: 4px 0; }
+.recall-index-failures li span { display: block; }

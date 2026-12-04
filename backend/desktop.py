@@ -6,14 +6,16 @@ from secrets import token_urlsafe
 from threading import Event, Thread
 from time import monotonic
 import os
+import shutil
 import socket
+import subprocess
 import sys
 
 import uvicorn
 from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 from starlette.staticfiles import StaticFiles
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 HOST = "127.0.0.1"
 PORT = 8769  # Stable origin so desktop history and workspace preferences survive relaunch.
 CSP = (
@@ -106,7 +108,8 @@ def local_server(api, dist, port):
         stopped = Event()
         api.state.desktop_should_stop = stopped.is_set
         config = uvicorn.Config(desktop, lifespan="on", access_log=False, log_level="warning",
-                                proxy_headers=False, timeout_graceful_shutdown=3, ws="none")
+                                proxy_headers=False, timeout_graceful_shutdown=3, ws="none",
+                                log_config=None if sys.stderr is None else uvicorn.config.LOGGING_CONFIG)
         server = uvicorn.Server(config)
         thread = Thread(target=server.run, kwargs={"sockets": [listener]}, name="recall-local-api")
         thread.start()
@@ -123,15 +126,74 @@ def local_server(api, dist, port):
             thread.join(timeout=5)
 
 
+def choose_flatpak_folder():
+    # GTK's native chooser can ask the sandbox portal for just the selected directory.
+    from gi.repository import GLib, Gtk
+
+    closed = Event()
+    result = []
+    failure = []
+
+    def show_picker():
+        try:
+            parent = next((window for window in Gtk.Window.list_toplevels()
+                           if window.get_visible()), None)
+            dialog = Gtk.FileChooserNative.new("Choose a folder", parent, Gtk.FileChooserAction.SELECT_FOLDER,
+                                               "Choose", "Cancel")
+            try:
+                if dialog.run() == Gtk.ResponseType.ACCEPT:
+                    result.append(dialog.get_filename())
+            finally:
+                dialog.destroy()
+        except Exception as error:
+            failure.append(error)
+        finally:
+            closed.set()
+        return False
+
+    GLib.idle_add(show_picker)
+    closed.wait()
+    if failure:
+        raise failure[0]
+    return result[0] if result else None
+
+
+def configure_bundled_tools():
+    tools = ROOT / "tools"
+    if tools.is_dir():
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
+        os.environ["TESSDATA_PREFIX"] = str(tools / "tessdata")
+
+
+def check_runtime(dist):
+    if not (dist / "index.html").is_file():
+        raise RuntimeError("Built Recall frontend is missing.")
+    import webview  # noqa: F401
+    for executable, args in (("tesseract", ["--list-langs"]), ("pdfinfo", ["-v"]), ("pdftoppm", ["-v"])):
+        if not shutil.which(executable):
+            raise RuntimeError(f"Required tool not found: {executable}")
+        result = subprocess.run([executable, *args], check=True, capture_output=True, text=True, timeout=15)
+        if executable == "tesseract" and "eng" not in result.stdout.splitlines():
+            raise RuntimeError("The English Tesseract language data is missing.")
+
+
 def main(argv=None):
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=PORT, help=f"Loopback port (default: {PORT}).")
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     parser.add_argument("--visual", action="store_true", help="Enable optional CLIP models and visual indexing.")
+    parser.add_argument("--check-runtime", action="store_true", help="Check frontend and OCR/PDF tools without opening a window.")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535.")
     dist = ROOT / "recall-frontend" / "dist"
+    configure_bundled_tools()
+    if args.check_runtime:
+        try:
+            check_runtime(dist)
+        except (RuntimeError, OSError, ImportError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Recall runtime check failed: {error}\n")
+        return
     if not (dist / "index.html").is_file():
         parser.error("No built workspace. Run npm ci and npm run build inside recall-frontend first.")
     try:
@@ -156,6 +218,8 @@ def main(argv=None):
                                            min_size=(760, 540), background_color="#1c1d20")
 
             def native_folder():
+                if os.environ.get("FLATPAK_ID"):
+                    return choose_flatpak_folder()
                 selected = window.create_file_dialog(webview.FileDialog.FOLDER)
                 return selected[0] if selected else None
 
