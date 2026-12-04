@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { createElement, useState, useRef, useEffect } from 'react';
 import {
   Mic,
   Search,
@@ -63,7 +63,7 @@ function App() {
       typeof window !== 'undefined' &&
       ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window);
     return () => {
-      try { activeRecognitionRef.current?.abort?.(); } catch {}
+      try { activeRecognitionRef.current?.abort?.(); } catch { /* Already stopped or unavailable. */ }
       activeRecognitionRef.current = null;
       mediaStreamRef.current?.getTracks?.().forEach((t) => t.stop());
       mediaStreamRef.current = null;
@@ -150,7 +150,7 @@ function App() {
   };
 
   const startBrowserRecognition = () => {
-    try { activeRecognitionRef.current?.abort?.(); } catch {}
+    try { activeRecognitionRef.current?.abort?.(); } catch { /* Already stopped or unavailable. */ }
     activeRecognitionRef.current = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SpeechRecognition();
@@ -207,7 +207,7 @@ function App() {
       return;
     }
     if (isListening && activeRecognitionRef.current) {
-      try { activeRecognitionRef.current.stop(); } catch {}
+      try { activeRecognitionRef.current.stop(); } catch { /* Already stopped or unavailable. */ }
       return;
     }
     setVoiceError('');
@@ -546,7 +546,7 @@ function App() {
             ].map(({ icon: Icon, title, desc }) => (
               <div key={title} className="rounded-xl border border-white/[0.08] bg-[rgba(16,20,32,0.45)] p-4 backdrop-blur-md">
                 <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#007bff]/12 ring-1 ring-[#007bff]/20">
-                  <Icon className="h-5 w-5 text-[#007bff]" strokeWidth={1.75} />
+                  {createElement(Icon, { className: "h-5 w-5 text-[#007bff]", strokeWidth: 1.75 })}
                 </div>
                 <h3 className="text-sm font-bold text-white">{title}</h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#9ca3af]">{desc}</p>
@@ -593,13 +593,13 @@ function App() {
                       const v = e.target.value;
                       if (mediaRecorderRef.current?.state === 'recording') {
                         discardRecordingRef.current = true;
-                        try { mediaRecorderRef.current.stop(); } catch {}
+                        try { mediaRecorderRef.current.stop(); } catch { /* Already stopped or unavailable. */ }
                         stopMediaStream();
                         mediaRecorderRef.current = null;
                         setIsListening(false);
                       }
                       if (isListening && activeRecognitionRef.current) {
-                        try { activeRecognitionRef.current.stop(); } catch {}
+                        try { activeRecognitionRef.current.stop(); } catch { /* Already stopped or unavailable. */ }
                         setIsListening(false);
                         voiceBaseRef.current = '';
                         voiceFinalRef.current = '';
