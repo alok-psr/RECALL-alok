@@ -177,12 +177,30 @@ def check_runtime(dist):
             raise RuntimeError("The English Tesseract language data is missing.")
 
 
+def check_window(window, result):
+    """Wait for the built workspace to render, then close the test window."""
+    deadline = monotonic() + 25
+    pause = Event()
+    try:
+        while monotonic() < deadline:
+            try:
+                if window.evaluate_js("Boolean(document.querySelector('.recall-shell .recall-search, .recall-shell .archive-welcome'))"):
+                    result.append(True)
+                    return
+            except Exception:
+                pass
+            pause.wait(.2)
+    finally:
+        window.destroy()
+
+
 def main(argv=None):
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=PORT, help=f"Loopback port (default: {PORT}).")
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     parser.add_argument("--visual", action="store_true", help="Enable optional CLIP models and visual indexing.")
     parser.add_argument("--check-runtime", action="store_true", help="Check frontend and OCR/PDF tools without opening a window.")
+    parser.add_argument("--check-window", action="store_true", help="Verify the workspace renders in a native window, then exit.")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535.")
@@ -224,7 +242,14 @@ def main(argv=None):
                 return selected[0] if selected else None
 
             app.state.desktop_picker = native_folder
-            webview.start(private_mode=False, storage_path=str(profile))
+            gui = "edgechromium" if sys.platform == "win32" else None
+        if args.check_window:
+            rendered = []
+            webview.start(check_window, (window, rendered), gui=gui, private_mode=False, storage_path=str(profile))
+            if not rendered:
+                parser.exit(1, "Recall workspace did not render in the native window.\n")
+        else:
+            webview.start(gui=gui, private_mode=False, storage_path=str(profile))
     except OSError as error:
         parser.exit(1, f"Recall UI unavailable on loopback port {args.port}: {error}\n"
                        "Close any existing Recall window and try again.\n")
