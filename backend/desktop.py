@@ -243,13 +243,13 @@ def main(argv=None):
 
             app.state.desktop_picker = native_folder
             gui = "edgechromium" if sys.platform == "win32" else None
-        if args.check_window:
-            rendered = []
-            webview.start(check_window, (window, rendered), gui=gui, private_mode=False, storage_path=str(profile))
-            if not rendered:
-                parser.exit(1, "Recall workspace did not render in the native window.\n")
-        else:
-            webview.start(gui=gui, private_mode=False, storage_path=str(profile))
+            if args.check_window:
+                rendered = []
+                webview.start(check_window, (window, rendered), gui=gui, private_mode=False, storage_path=str(profile))
+                if not rendered:
+                    parser.exit(1, "Recall workspace did not render in the native window.\n")
+            else:
+                webview.start(gui=gui, private_mode=False, storage_path=str(profile))
     except OSError as error:
         parser.exit(1, f"Recall UI unavailable on loopback port {args.port}: {error}\n"
                        "Close any existing Recall window and try again.\n")
