@@ -8,9 +8,11 @@ Recall is a local desktop search app for PDFs, scans, screenshots, and photos. P
 
 ## Offline demo
 
-[![Recall searches a scanned PDF for “glacier survey” and finds an astronaut photo by its contents while offline](docs/media/recall-offline-demo.webp)](docs/media/Recall-offline-demo.mp4?raw=true)
+[![Recall product trailer: search inside a scanned PDF and find a photo by what’s pictured](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer.mp4?raw=true)
 
-[Watch the 16-second MP4](docs/media/Recall-offline-demo.mp4?raw=true). Recall finds **glacier survey** inside an image-only PDF with OCR, then finds **astronaut** in a photo named `frame-01.png` using visual search. Both searches ran locally with external requests blocked.
+[Watch the 19-second trailer](docs/media/recall-product-trailer.mp4?raw=true) · [Watch the uncut app walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
+
+Recall finds **glacier survey** inside an image-only PDF with OCR, then finds **astronaut** in a photo named `frame-01.png` by its visual content. The trailer uses real app footage recorded with external requests blocked.
 
 The demo uses the source build with the optional CLIP model already cached. The Flatpak beta includes text and OCR search; it does not bundle CLIP. [Astronaut photo: NASA, via scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
 
