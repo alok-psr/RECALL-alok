@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { Mic, Search, FolderOpen, FileText, FileImage, File, X,
-  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library } from 'lucide-react';
+  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2 } from 'lucide-react';
 import './workspace.css';
+import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
 
 const API_BASE = 'http://localhost:8000';
@@ -20,6 +21,9 @@ function Highlight({ value, query }) {
 function App() {
   const [folderPath, setFolderPath] = useState('');
   const [folderId, setFolderId] = useState(null);
+  const [screen, setScreen] = useState('library');
+  const [history, setHistory] = useState(loadHistory);
+  const [historyError, setHistoryError] = useState('');
   const [layout, setLayout] = useState('list');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const lastRowRef = useRef(null);
@@ -329,14 +333,15 @@ function App() {
   };
 
   // ───── SEARCH ─────
-  const performSearch = async (e, mode = searchMode) => {
+  const performSearch = async (e, mode = searchMode, value = searchQuery, targetFolder = folderId) => {
     if (e) e.preventDefault();
-    if (!searchQuery.trim() || !folderId) return;
+    const query = value.trim();
+    if (!query || !targetFolder) return;
     const current = ++requestId.current;
     setIsSearching(true); setSearchError(''); setSearchWarning(''); setSearchResults([]);
-    setSubmittedQuery(searchQuery.trim()); setSelectedResult(null);
+    setSubmittedQuery(query); setSelectedResult(null);
     try {
-      const params = new URLSearchParams({ q: searchQuery, folder_id: folderId, mode });
+      const params = new URLSearchParams({ q: query, folder_id: targetFolder, mode });
       const res = await fetch(`${API_BASE}/search?${params}`);
       if (!res.ok) throw new Error();
       const data = await res.json();
@@ -344,6 +349,7 @@ function App() {
       if (data.visual_unavailable && mode !== 'text') setSearchWarning(
         mode === 'visual' ? 'No visual index yet. Re-index this folder or use Text.' : 'Text matches only',
       );
+      setHistory((entries) => addHistory(entries, { query, mode, folderId: targetFolder }));
       setSearchResults(data.results.map((row) => ({
         id: row.id,
         path: row.file_path,
@@ -353,6 +359,23 @@ function App() {
       })));
     } catch { if (current === requestId.current) setSearchError('Search failed. Check that Recall is running and the folder is available.'); }
     finally { if (current === requestId.current) setIsSearching(false); }
+  };
+
+  useEffect(() => { storeHistory(history); }, [history]);
+
+  const runFromHistory = async (entry) => {
+    setHistoryError('');
+    try {
+      const response = await fetch(`${API_BASE}/folders`);
+      if (!response.ok) throw new Error();
+      const target = (await response.json()).find((folder) => folder.id === entry.folderId);
+      if (!target) throw new Error();
+      setFolderId(target.id); setFolderPath(target.path); setScreen('library');
+      setSearchQuery(entry.query); setSearchMode(entry.mode);
+      await performSearch(null, entry.mode, entry.query, target.id);
+    } catch {
+      setHistoryError('That search folder is unavailable. Choose a folder to start a new search.');
+    }
   };
 
   const clearSearch = () => {
@@ -395,7 +418,8 @@ function App() {
       <aside className="recall-sidebar" aria-label="Library navigation">
         <div className="recall-brand"><div className="recall-logo"><Library size={21}/></div><div><strong>Recall</strong><small>Local library</small></div></div>
         <p className="recall-label">Workspace</p>
-        <button type="button" className="recall-nav active" onClick={clearSearch}><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'library' ? 'active' : ''}`} onClick={() => { setScreen('library'); clearSearch(); }}><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} onClick={() => { setHistoryError(''); setScreen('history'); }}><History size={17}/> Search history</button>
         <div className="recall-sidebar-foot"><LockKeyhole size={15}/> Files stay on this device</div>
       </aside>
 
@@ -414,7 +438,23 @@ function App() {
         </header>
 
         {pickerError && <div role="alert" className="recall-banner">{pickerError}</div>}
-        {!folderId ? (
+        {screen === 'history' ? (
+          <section className="recall-history" aria-label="Search history">
+            <header className="recall-results-header">
+              <div><h1>Search history</h1><p>Your last 20 searches, stored on this device.</p></div>
+              {history.length > 0 && <button type="button" className="recall-button" onClick={() => setHistory([])}><Trash2 size={15}/> Clear history</button>}
+            </header>
+            {historyError && <p className="recall-banner" role="alert">{historyError}</p>}
+            {history.length ? <ul className="recall-history-list">
+              {history.map((entry) => <li key={JSON.stringify([entry.query, entry.mode, entry.folderId, entry.categoryId])}>
+                <button type="button" className="recall-history-link" onClick={() => runFromHistory(entry)}>
+                  <History size={16}/><span><strong>{entry.query}</strong><small>{modeLabels[entry.mode]} · {new Date(entry.time).toLocaleString()}</small></span>
+                </button>
+                <button type="button" className="recall-icon-button" aria-label={`Remove ${entry.query} from history`} onClick={() => setHistory((entries) => removeHistory(entries, entry))}><X size={16}/></button>
+              </li>)}
+            </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
+          </section>
+        ) : !folderId ? (
           <section className="recall-empty intro">
             <div className="recall-empty-icon"><FolderOpen size={28}/></div>
             <h1>Find what you remember.</h1>
