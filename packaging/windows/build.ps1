@@ -31,10 +31,11 @@ try {
   Run $Python @('-m','venv','.release\windows-venv')
   $venv = (Resolve-Path '.release\windows-venv\Scripts\python.exe').Path
   Run $venv @('-m','pip','install','-r','backend\requirements-desktop.txt','pyinstaller==6.22.3')
+  $frontendDist = (Resolve-Path 'recall-frontend\dist').Path
   Run $venv @('-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','Recall',
     '--distpath','.release\frozen','--workpath','.release\work','--specpath','.release',
     '--paths','backend','--collect-submodules','uvicorn','--collect-all','webview',
-    '--add-data','recall-frontend\dist:recall-frontend\dist','--add-data',"${ToolsDirectory}:tools",
+    '--add-data',"${frontendDist}:recall-frontend\dist",'--add-data',"${ToolsDirectory}:tools",
     'backend\desktop.py')
   $check = Start-Process -FilePath '.release\frozen\Recall\Recall.exe' -ArgumentList '--check-runtime' -PassThru -Wait
   if ($check.ExitCode -ne 0) { throw "Frozen Recall runtime check failed: $($check.ExitCode)" }
