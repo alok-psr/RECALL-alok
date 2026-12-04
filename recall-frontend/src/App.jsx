@@ -18,9 +18,22 @@ function Highlight({ value, query }) {
   return pieces.map((piece, i) => i % 2 ? <mark key={i}>{piece}</mark> : piece);
 }
 
+function normalizeFile(row) {
+  return {
+    id: row.id, path: row.file_path,
+    filename: row.title || row.file_path.split(/[\\/]/).pop(),
+    matchType: row.match_type, excerpt: row.excerpt,
+    categoryId: row.category_id ?? null,
+  };
+}
+
 function App() {
   const [folderPath, setFolderPath] = useState('');
   const [folderId, setFolderId] = useState(null);
+  const [folders, setFolders] = useState([]);
+  const [libraryPage, setLibraryPage] = useState(null);
+  const [libraryError, setLibraryError] = useState('');
+  const [pageLoading, setPageLoading] = useState(false);
   const [screen, setScreen] = useState('library');
   const [history, setHistory] = useState(loadHistory);
   const [historyError, setHistoryError] = useState('');
@@ -223,22 +236,52 @@ function App() {
   };
 
   useEffect(() => {
-    if (isMobile) return;
     const controller = new AbortController();
-    const id = window.localStorage.getItem('recall.folder');
-    if (id) {
-      fetch(`${API_BASE}/folders`, { signal: controller.signal })
-        .then((response) => (response.ok ? response.json() : []))
-        .then((folders) => {
-          const remembered = folders.find((item) => String(item.id) === id);
-          if (remembered) {
-            setFolderId((current) => current ?? remembered.id);
-            setFolderPath((current) => current || remembered.path);
-          }
-        }).catch(() => {});
-    }
+    let id;
+    try { id = window.localStorage.getItem('recall.folder'); } catch { /* Session-only. */ }
+    fetch(`${API_BASE}/folders`, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((available) => {
+        setFolders(available);
+        const remembered = available.find((item) => String(item.id) === id);
+        if (remembered) {
+          setFolderId((current) => current ?? remembered.id);
+          setFolderPath((current) => current || remembered.path);
+        }
+      }).catch(() => {});
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!folderId) return;
+    const controller = new AbortController();
+    fetch(`${API_BASE}/library?folder_id=${folderId}`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((data) => {
+        setLibraryPage(data); setLibraryError('');
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') setLibraryError('Cannot read this folder. Check it is available or choose a different one.');
+      });
+    return () => controller.abort();
+  }, [folderId, indexStatus]);
+
+  const loadMore = async () => {
+    if (libraryPage?.next_offset == null || pageLoading) return;
+    setPageLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/library?folder_id=${folderId}&offset=${libraryPage.next_offset}`);
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setLibraryPage((current) => current === libraryPage
+        ? { ...data, results: [...new Map([...current.results, ...data.results].map((row) => [row.id, row])).values()] }
+        : current);
+    } catch { setLibraryError('Could not load more files. Try again.'); }
+    finally { setPageLoading(false); }
+  };
 
   useEffect(() => {
     if (!selectedResult) return;
@@ -270,10 +313,12 @@ function App() {
       if (!res.ok) throw new Error();
       const data = await res.json();
       if (data.folder) {
-        window.localStorage.setItem('recall.folder', String(data.folder.id));
+        try { window.localStorage.setItem('recall.folder', String(data.folder.id)); } catch { /* Session-only. */ }
         requestId.current += 1;
+        setFolders((rows) => rows.some((row) => row.id === data.folder.id) ? rows : [...rows,data.folder]);
         setFolderId(data.folder.id);
         setFolderPath(data.folder.path);
+        setLibraryPage(null);
         setIndexStatus('');
         setIndexProgress(null);
         setSearchResults([]);
@@ -281,6 +326,7 @@ function App() {
         setSearchWarning('');
         setSearchError('');
         setIsSearching(false);
+        await indexFolder(data.folder.id);
       }
     } catch {
       setPickerError('Could not open the desktop folder picker. Check that Recall is running.');
@@ -288,14 +334,14 @@ function App() {
   };
 
   // ───── INDEX FOLDER (desktop) ─────
-  const indexFolder = async () => {
-    if (!folderPath) return;
+  const indexFolder = async (targetId = folderId) => {
+    if (!targetId) return;
     setIsIndexing(true); setIndexStatus('indexing');
     try {
       const res = await fetch(`${API_BASE}/index_files`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folder_id: folderId }),
+        body: JSON.stringify({ folder_id: targetId }),
       });
       if (!res.ok) throw new Error();
       const submitted = await res.json();
@@ -328,6 +374,7 @@ function App() {
       const data = await res.json();
       setFolderId(data.folder.id);
       setFolderPath(data.folder.path);
+      setLibraryPage(null);
     } catch { setIndexStatus('error'); }
     finally { setIsIndexing(false); }
   };
@@ -350,13 +397,7 @@ function App() {
         mode === 'visual' ? 'No visual index yet. Re-index this folder or use Text.' : 'Text matches only',
       );
       setHistory((entries) => addHistory(entries, { query, mode, folderId: targetFolder }));
-      setSearchResults(data.results.map((row) => ({
-        id: row.id,
-        path: row.file_path,
-        filename: row.file_path.split(/[\\/]/).pop(),
-        matchType: row.match_type,
-        excerpt: row.excerpt,
-      })));
+      setSearchResults(data.results.map(normalizeFile));
     } catch { if (current === requestId.current) setSearchError('Search failed. Check that Recall is running and the folder is available.'); }
     finally { if (current === requestId.current) setIsSearching(false); }
   };
@@ -370,7 +411,7 @@ function App() {
       if (!response.ok) throw new Error();
       const target = (await response.json()).find((folder) => folder.id === entry.folderId);
       if (!target) throw new Error();
-      setFolderId(target.id); setFolderPath(target.path); setScreen('library');
+      setFolderId(target.id); setFolderPath(target.path); setLibraryPage(null); setScreen('library');
       setSearchQuery(entry.query); setSearchMode(entry.mode);
       await performSearch(null, entry.mode, entry.query, target.id);
     } catch {
@@ -411,7 +452,14 @@ function App() {
   const isImage = (name) => /^(png|jpe?g|webp|bmp|tiff?)$/.test(ext(name));
   const FileGlyph = ({name}) => isImage(name) ? <FileImage size={18}/> : ext(name) === 'pdf' ? <FileText size={18}/> : <File size={18}/>;
   const folderName = folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath;
-  const activeResults = searchResults;
+  const activeResults = submittedQuery ? searchResults : (libraryPage?.results || []).map(normalizeFile);
+  const switchFolder = (event) => {
+    const folder = folders.find((item) => String(item.id) === event.target.value);
+    if (!folder) return;
+    try { window.localStorage.setItem('recall.folder',String(folder.id)); } catch { /* Session-only. */ }
+    clearSearch(); setFolderId(folder.id); setFolderPath(folder.path); setLibraryPage(null);
+    setLibraryError(''); setIndexProgress(null); setIndexStatus(''); setScreen('library');
+  };
 
   return (
     <div className="recall-shell">
@@ -426,11 +474,15 @@ function App() {
       <main className="recall-main">
         <header className="recall-top">
           <div className="recall-folder-title">
-            <FolderOpen size={17}/><span title={folderPath}>{folderName || 'No folder selected'}</span>
+            <FolderOpen size={17}/>{folders.length > 1 && folderId ? (
+              <select aria-label="Indexed folder" className="recall-select" value={folderId} onChange={switchFolder} disabled={isIndexing}>
+                {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
+              </select>
+            ) : <span title={folderPath}>{folderName || 'No folder selected'}</span>}
             {folderId && <span className="recall-muted recall-top-detail">{isIndexing ? 'Indexing…' : 'Selected folder'}</span>}
           </div>
           <div className="recall-actions">
-            {folderId && !isMobile && <button type="button" className="recall-button" onClick={indexFolder} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
+            {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
             {isMobile
               ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
               : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing}><FolderPlus size={15}/> Change folder</button>}
@@ -499,15 +551,16 @@ function App() {
               <section className="recall-results" aria-label="Files">
                 <header className="recall-results-header">
                   <div><h1>{submittedQuery ? 'Search results' : 'All files'}</h1>
-                    <p>{submittedQuery ? (isSearching ? 'Searching…' : `${activeResults.length} ${activeResults.length === 1 ? 'match' : 'matches'}`) : folderName}</p>
+                    <p>{submittedQuery ? (isSearching ? 'Searching…' : `${activeResults.length} ${activeResults.length === 1 ? 'match' : 'matches'}`) : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'}` : folderName}</p>
                   </div>
                   <div className="recall-segmented icon-segmented" aria-label="Result layout">
                     <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={17}/></button>
                     <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={16}/></button>
                   </div>
                 </header>
+                {libraryError && !submittedQuery && <p className="recall-banner" role="alert">{libraryError}</p>}
                 {searchError ? <div className="recall-empty compact" role="alert"><h2>Search couldn’t finish</h2><p>{searchError}</p><button className="recall-button" onClick={performSearch}>Try again</button></div>
-                  : isSearching ? <div className="recall-empty compact" role="status">Searching your library…</div>
+                  : isSearching || (!submittedQuery && !libraryPage && !libraryError) ? <div className="recall-empty compact" role="status">{isSearching ? 'Searching your library…' : 'Loading your files…'}</div>
                   : activeResults.length ? (
                     <div ref={resultsRef} className={`recall-file-list ${layout === 'grid' ? 'grid-mode' : ''}`}>
                       {activeResults.map((result,i) => (
@@ -529,9 +582,12 @@ function App() {
                     </div>
                   ) : <div className="recall-empty compact">
                     <div className="recall-empty-icon"><Search size={23}/></div>
-                    <h2>{submittedQuery ? 'No matches' : 'Search your selected folder'}</h2>
-                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : 'Try a filename, a phrase inside a document, or something in a photo.'}</p>
+                    <h2>{submittedQuery ? 'No matches' : 'No indexed files yet'}</h2>
+                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : 'Index this folder to browse and search its supported files.'}</p>
                   </div>}
+                {!submittedQuery && libraryPage?.next_offset != null && <div className="recall-pagination">
+                  <button type="button" className="recall-button" disabled={pageLoading} onClick={loadMore}>{pageLoading ? 'Loading…' : 'Load more files'}</button>
+                </div>}
               </section>
               {selectedResult && <aside className="recall-preview" aria-label="File preview">
                 <div className="recall-preview-top">
