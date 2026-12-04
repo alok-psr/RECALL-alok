@@ -1,7 +1,8 @@
+import os
 import sqlite3
 
 def get_db():
-    conn = sqlite3.connect("recall.db")
+    conn = sqlite3.connect(os.environ.get("RECALL_DB_PATH", "recall.db"))
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -15,8 +16,32 @@ def init_db():
             indexed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    conn.execute("CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)")
     conn.commit()
     conn.close()
+
+def register_folder(path):
+    with get_db() as conn:
+        conn.execute("INSERT OR IGNORE INTO folders(path) VALUES (?)", (path,))
+        return dict(conn.execute("SELECT * FROM folders WHERE path = ?", (path,)).fetchone())
+
+
+def get_folder(folder_id):
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM folders WHERE id = ?", (folder_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_folders():
+    with get_db() as conn:
+        return [dict(row) for row in conn.execute("SELECT * FROM folders ORDER BY id")]
+
+
+def get_file(file_id):
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+        return dict(row) if row else None
+
 
 def save_file(file_path: str, ocr_text: str):
     conn = get_db()
@@ -48,7 +73,7 @@ def delete_file(file_path: str):
 def search_files_ocr(query: str):
     conn = get_db()
     results = conn.execute("""
-        SELECT file_path, ocr_text
+        SELECT id, file_path, ocr_text
         FROM files WHERE ocr_text LIKE ?
     """, (f"%{query}%",)).fetchall()
     conn.close()

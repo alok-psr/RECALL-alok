@@ -26,6 +26,7 @@ const glassPanel =
 function App() {
   const [view, setView] = useState('home');
   const [folderPath, setFolderPath] = useState('');
+  const [folderId, setFolderId] = useState(null);
 
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexStatus, setIndexStatus] = useState('');
@@ -218,10 +219,10 @@ function App() {
   // ───── FOLDER PICKER (desktop only) ─────
   const pickFolder = async () => {
     try {
-      const res = await fetch(`${API_BASE}/pick_folder`);
+      const res = await fetch(`${API_BASE}/pick_folder`, { method: 'POST' });
       if (!res.ok) throw new Error();
       const data = await res.json();
-      if (data.folder_path) { setFolderPath(data.folder_path); setIndexStatus(''); }
+      if (data.folder) { setFolderId(data.folder.id); setFolderPath(data.folder.path); setIndexStatus(''); }
     } catch {
       alert('Error selecting folder. Ensure backend is running.');
     }
@@ -235,7 +236,7 @@ function App() {
       const res = await fetch(`${API_BASE}/index_files`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folder_path: folderPath }),
+        body: JSON.stringify({ folder_id: folderId }),
       });
       if (!res.ok) throw new Error();
       setIndexStatus('done');
@@ -254,10 +255,9 @@ function App() {
       const res = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData });
       if (!res.ok) throw new Error();
       setIndexStatus('done');
-      // get the upload folder path for search
-      const folderRes = await fetch(`${API_BASE}/upload_folder`);
-      const folderData = await folderRes.json();
-      setFolderPath(folderData.folder_path);
+      const data = await res.json();
+      setFolderId(data.folder.id);
+      setFolderPath(data.folder.path);
     } catch { setIndexStatus('error'); }
     finally { setIsIndexing(false); }
   };
@@ -265,27 +265,28 @@ function App() {
   // ───── SEARCH ─────
   const performSearch = async (e) => {
     if (e) e.preventDefault();
-    if (!searchQuery.trim()) return;
+    if (!searchQuery.trim() || !folderId) return;
     setIsSearching(true); setSearchError(''); setSearchResults([]);
     try {
       if (searchMode === 'text') {
-        const res = await fetch(`${API_BASE}/ocr_search?qry=${encodeURIComponent(searchQuery)}`);
+        const res = await fetch(`${API_BASE}/ocr_search?qry=${encodeURIComponent(searchQuery)}&folder_id=${folderId}`);
         if (!res.ok) throw new Error();
         const data = await res.json();
         const normalized = (data || []).map((i) => ({
+          id: i.id,
           path: i.file_path,
           filename: i.file_path.split('/').pop(),
           matchType: 'text',
         }));
         setTimeout(() => setSearchResults(normalized), 50);
       } else {
-        const res = await fetch(`${API_BASE}/full_search?qry=${encodeURIComponent(searchQuery)}&folder_path=${encodeURIComponent(folderPath)}`);
+        const res = await fetch(`${API_BASE}/full_search?qry=${encodeURIComponent(searchQuery)}&folder_id=${folderId}`);
         if (!res.ok) throw new Error();
         const data = await res.json();
         const clipPaths = new Set(data.clip_path || []);
         const ocrPaths = new Set(data.ocr_path || []);
-        const allPaths = new Set([...clipPaths, ...ocrPaths]);
-        const normalized = [...allPaths].map((p) => ({
+        const normalized = (data.files || []).map(({ id, file_path: p }) => ({
+          id,
           path: p,
           filename: p.split('/').pop(),
           matchType: clipPaths.has(p) && ocrPaths.has(p) ? 'both' : clipPaths.has(p) ? 'visual' : 'text',
@@ -337,7 +338,7 @@ function App() {
         <div className="flex flex-1 items-center justify-center bg-[#080a12]/80 p-4">
           {isImageFile(result.filename) ? (
             <img
-              src={`${API_BASE}/file?path=${encodeURIComponent(result.path)}`}
+              src={`${API_BASE}/file/${result.id}`}
               alt={result.filename}
               className="max-h-full max-w-full object-contain"
               onError={(e) => { e.target.style.display = 'none'; }}
@@ -665,13 +666,13 @@ function App() {
             <div className="flex flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#080a12]/90 p-8">
               {isImageFile(selectedResult.filename) ? (
                 <img
-                  src={`${API_BASE}/file?path=${encodeURIComponent(selectedResult.path)}`}
+                  src={`${API_BASE}/file/${selectedResult.id}`}
                   alt={selectedResult.filename}
                   className="max-h-full max-w-full object-contain"
                   onError={(e) => { e.target.style.display = 'none'; }}
                 />
               ) : isPdfFile(selectedResult.filename) ? (
-                <iframe src={`${API_BASE}/file?path=${encodeURIComponent(selectedResult.path)}`} title={selectedResult.filename} className="h-full w-full" />
+                <iframe src={`${API_BASE}/file/${selectedResult.id}`} title={selectedResult.filename} className="h-full w-full" />
               ) : (
                 <div className="flex flex-col items-center gap-4 text-[#9ca3af]">
                   {getFileIcon(selectedResult.filename)}

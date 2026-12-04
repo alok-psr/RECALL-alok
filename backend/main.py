@@ -1,29 +1,49 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 from typing import List
+from pathlib import Path
+from contextlib import asynccontextmanager
+from uuid import uuid4
+import logging
 import platform
 import subprocess
 import tempfile
 import shutil
 import os
 
-from db.db_utils import delete_file, init_db, search_files_ocr, save_file
+from db.db_utils import (init_db, search_files_ocr, save_file, register_folder,
+                         get_folder, get_folders, get_file, get_all_files)
 from process_folder.process_ocr import process_folder_ocr, process_file_ocr
-from process import fullProcess
 
-app = FastAPI()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # open for hackathon — lock down in production
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+@asynccontextmanager
+async def lifespan(_app):
+    init_db()
+    yield
 
-UPLOAD_FOLDER = "./uploads"
 
+app = FastAPI(lifespan=lifespan)
+logger = logging.getLogger(__name__)
+FRONTEND_ORIGINS = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+                    for port in (5173, 4173)] + ["http://localhost", "https://localhost", "capacitor://localhost"]
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"])
+app.add_middleware(CORSMiddleware, allow_origins=FRONTEND_ORIGINS,
+                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+
+
+@app.middleware("http")
+async def reject_untrusted_browser_origins(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in FRONTEND_ORIGINS:
+        return JSONResponse({"detail": "Browser origin not allowed."}, status_code=403)
+    return await call_next(request)
+
+
+UPLOAD_FOLDER = Path("uploads")
+SUPPORTED = {".jpg", ".jpeg", ".png", ".webp", ".tiff", ".bmp", ".pdf"}
 _whisper_model = None
 
 def _get_whisper_model():
@@ -37,108 +57,162 @@ def _get_whisper_model():
     return _whisper_model
 
 
-# ------ STARTUP ------
-@app.on_event("startup")
-def startup():
-    init_db()
-
-
-# ------ HEALTH CHECK ------
-@app.get('/')
-async def hello():
+@app.get("/")
+def health():
     return {"msg": "Recall API running"}
 
 
-# ------ FOLDER PICKER ------ 
-@app.get('/pick_folder')
+def choose_folder():
+    if platform.system() == "Darwin":
+        selected = subprocess.run(
+            ["osascript", "-e", 'tell app "Finder" to return POSIX path of (choose folder)'],
+            capture_output=True, text=True,
+        )
+        if selected.returncode and "User canceled" not in selected.stderr:
+            raise RuntimeError("Folder picker failed")
+        return selected.stdout.strip()
+    import tkinter as tk
+    from tkinter import filedialog
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        return filedialog.askdirectory()
+    finally:
+        root.destroy()
+
+
+@app.post("/pick_folder")
 def pick_folder():
     try:
-        if platform.system() == 'Darwin':  # Mac
-            result = subprocess.run(
-                ['osascript', '-e', 'tell app "Finder" to return POSIX path of (choose folder)'],
-                capture_output=True,
-                text=True
-            )
-            return {"folder_path": result.stdout.strip()}
-        else:  # Linux / Windows
-            import tkinter as tk
-            from tkinter import filedialog
-            root = tk.Tk()
-            root.withdraw()
-            folder_path = filedialog.askdirectory()
-            root.destroy()
-            return {"folder_path": folder_path}
-    except Exception as e:
-        return {"folder_path": "", "error": str(e)}
+        selected = choose_folder()
+        if not selected:
+            return {"folder": None}
+        root = Path(selected).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Not a folder")
+        return {"folder": register_folder(str(root))}
+    except Exception:
+        logger.exception("Folder picker unavailable")
+        raise HTTPException(503, "Could not open the desktop folder picker.") from None
 
 
-# ------ INDEXING ------
+@app.get("/folders")
+def folders():
+    return get_folders()
+
+
+def approved_root(folder_id):
+    folder = get_folder(folder_id)
+    if not folder:
+        raise HTTPException(404, "Choose a folder before searching or indexing.")
+    root = Path(folder["path"])
+    try:
+        if not root.is_dir() or root.resolve(strict=True) != root:
+            raise OSError("Folder is unavailable")
+    except (OSError, RuntimeError):
+        raise HTTPException(404, "That folder is no longer available.") from None
+    return root
+
+
+def contained_file(file_path, roots):
+    candidate = Path(file_path)
+    try:
+        actual = candidate.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if actual != candidate or actual.suffix.lower() not in SUPPORTED or not actual.is_file():
+        return None
+    return actual if any(actual.is_relative_to(root) for root in roots) else None
+
+
 class IndexBody(BaseModel):
-    folder_path: str
+    folder_id: int
 
-@app.post('/index_files')
-async def index_files(bod: IndexBody):
+
+@app.post("/index_files")
+def index_files(body: IndexBody):
+    root = approved_root(body.folder_id)
     try:
-        res = process_folder_ocr(bod.folder_path)
-        return res
-    except Exception as e:
-        return {'msg': f"unable to index: {str(e)}"}
+        rows = process_folder_ocr(str(root))
+        return {"indexed": len(rows)}
+    except Exception:
+        logger.exception("Indexing failed")
+        raise HTTPException(500, "Could not index this folder.") from None
 
 
-# ------ SEARCH ------
-@app.get('/ocr_search')
-async def ocr_search(qry: str):
+def scoped_results(rows, root):
+    return [row for row in rows if contained_file(row["file_path"], [root])]
+
+
+@app.get("/ocr_search")
+def ocr_search(qry: str, folder_id: int):
+    root = approved_root(folder_id)
+    return scoped_results(search_files_ocr(qry), root)
+
+
+@app.get("/full_search")
+def full_search(qry: str, folder_id: int):
+    from process import fullProcess
+    root = approved_root(folder_id)
     try:
-        res = search_files_ocr(qry)
-        return res
-    except Exception as e:
-        return {'msg': f"unable to search: {str(e)}"}
-
-@app.get('/full_search')
-async def full_search(qry: str, folder_path: str):
-    try:
-        res = fullProcess(qry, folder_path)
-        return res
-    except Exception as e:
-        return {'msg': f'unable to search: {str(e)}'}
+        response = fullProcess(qry, str(root))
+        matches = set(response["clip_path"]) | set(response["ocr_path"])
+        files = scoped_results([r for r in get_all_files() if r["file_path"] in matches], root)
+        allowed = {row["file_path"] for row in files}
+        return {"files": files,
+                "clip_path": [p for p in response["clip_path"] if p in allowed],
+                "ocr_path": [p for p in response["ocr_path"] if p in allowed]}
+    except Exception:
+        logger.exception("Visual search failed")
+        raise HTTPException(503, "Visual search is unavailable. Try text search.") from None
 
 
-# ------ FILE SERVING ------
-@app.get('/file')
-def serve_file(path: str):
-    return FileResponse(path)
+@app.get("/file/{file_id}")
+def serve_file(file_id: int):
+    row = get_file(file_id)
+    roots = []
+    for folder in get_folders():
+        try:
+            roots.append(approved_root(folder["id"]))
+        except HTTPException:
+            continue
+    path = contained_file(row["file_path"], roots) if row else None
+    if not path:
+        raise HTTPException(404, "This file is no longer available.")
+    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
 
 
-# ------ DELETE ------
-@app.delete('/delete_ocr_record')
-async def delete_record(file_path: str):
-    try:
-        delete_file(file_path)
-        return {"msg": "file deleted"}
-    except Exception as e:
-        return {'msg': f"unable to delete: {str(e)}"}
-
-
-# ------ UPLOAD (mobile) ------
-@app.post('/upload')
-async def upload_files(files: List[UploadFile] = File(...)):
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+@app.post("/upload")
+def upload_files(files: List[UploadFile] = File(...)):
+    UPLOAD_FOLDER.mkdir(exist_ok=True)
+    root = UPLOAD_FOLDER.resolve()
+    folder = register_folder(str(root))
     saved = []
+    failed = 0
     for file in files:
-        file_path = os.path.join(UPLOAD_FOLDER, file.filename)
-        with open(file_path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
-        ocr_text = process_file_ocr(file_path)
-        if ocr_text:
-            save_file(file_path, ocr_text)
-        saved.append(file_path)
-    return {"msg": "uploaded and indexed", "files": saved}
-
-
-# ------ UPLOAD FOLDER PATH ------
-@app.get('/upload_folder')
-def upload_folder():
-    return {"folder_path": UPLOAD_FOLDER}
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in SUPPORTED:
+            failed += 1
+            file.file.close()
+            continue
+        path = root / f"{uuid4().hex}{suffix}"
+        try:
+            with path.open("xb") as output:
+                data = file.file.read(32 * 1024 * 1024 + 1)
+                if len(data) > 32 * 1024 * 1024:
+                    raise ValueError("File exceeds upload limit")
+                output.write(data)
+            text = process_file_ocr(str(path))
+            save_file(str(path), text or "")
+            saved.append(path.name)
+        except (OSError, ValueError, RuntimeError):
+            failed += 1
+            path.unlink(missing_ok=True)
+        finally:
+            file.file.close()
+    if not saved:
+        raise HTTPException(422, "No supported files could be indexed.")
+    return {"folder": folder, "indexed": len(saved), "failed": failed}
 
 
 # ------ TRANSCRIBE (local whisper fallback for voice) ------
