@@ -1,42 +1,132 @@
 import { useState, useRef, useEffect } from 'react';
-import {
-  Mic,
-  Search,
-  FolderOpen,
-  FileText,
-  FileImage,
-  File,
-  X,
-  Sparkles,
-  ServerCrash,
-  Eye,
-  AlignLeft,
-  Camera,
-  Upload,
-  Zap,
-} from 'lucide-react';
+import { Mic, Search, FolderOpen, FileText, FileImage, File, X,
+  FolderPlus, RefreshCw, List, LayoutGrid, ArrowDownRight, LockKeyhole, Library, History, Trash2, Tag, Settings2, Plus, Pencil, ArrowRight, ChevronDown, HardDrive } from 'lucide-react';
+import './workspace.css';
+import './archive.css';
+import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
+import { AnimatePresence, MotionConfig, motion as Motion, useReducedMotion } from 'motion/react';
 
-const API_BASE = 'http://localhost:8000';
+const desktopApi = document.querySelector('meta[name="recall-api-base"]')?.content;
+const API_BASE = desktopApi || 'http://localhost:8000';
 const isMobile = Capacitor.isNativePlatform();
+const textOnly = isMobile || (desktopApi && document.querySelector('meta[name="recall-visual"]')?.content !== 'true');
 
-const glassPanel =
-  'rounded-2xl border border-white/[0.08] bg-[rgba(18,22,36,0.55)] backdrop-blur-xl shadow-[0_0_0_1px_rgba(0,123,255,0.06),0_24px_48px_rgba(0,0,0,0.45)]';
+const readPreference = (key) => {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+};
+const savePreference = (key, value) => {
+  try { window.localStorage.setItem(key, String(value)); } catch { /* Session-only. */ }
+};
+const limitWidth = (value) => Math.min(57, Math.max(34, value));
+const matchLabels = { text: 'Text match', ocr: 'Text match', visual: 'Visual match', both: 'Text + visual' };
+const detailFolder = (path, root) => {
+  const absolute = path?.replaceAll('\\', '/') || '';
+  const cleanRoot = root.replaceAll('\\', '/').replace(/\/$/, '');
+  const relative = absolute.startsWith(cleanRoot + '/') ? absolute.slice(cleanRoot.length + 1) : absolute;
+  return relative.split('/').slice(0, -1).join(' / ');
+};
+
+const quickMotion = { duration: 0.15, ease: [0.22, 1, 0.36, 1] };
+
+function SearchExample({ exampleRef }) {
+  return (
+    <figure ref={exampleRef} tabIndex={-1} className="archive-example" aria-labelledby="recall-example-label">
+      <figcaption id="recall-example-label" className="archive-example-label">
+        <span>How search works</span><span><i aria-hidden="true"/>Sample</span>
+      </figcaption>
+      <div className="archive-example-frame">
+        <div className="archive-example-query"><Search size={16} aria-hidden="true"/><strong>electricity</strong><small>1 match</small></div>
+        <div className="archive-example-result"><FileText size={16} aria-hidden="true"/><strong>December bill.pdf</strong><small>Text match</small></div>
+        <div className="archive-example-canvas">
+          <article className="archive-example-document" aria-label="Illustrative bill">
+            <span>Monthly statement</span>
+            <h2>December bill</h2>
+            <div><span>Service: <mark>Electricity</mark></span><strong>₹420.00</strong></div>
+            <div><span>Due 18 December 2026</span><span>INR</span></div>
+          </article>
+        </div>
+      </div>
+      <p className="archive-example-caption">Search finds the word inside the PDF, not just its filename.</p>
+    </figure>
+  );
+}
+
+const modeLabels = { all: 'All matches', text: 'Text', visual: 'Visual' };
+
+function Highlight({ value, query }) {
+  if (!value || !query) return value;
+  const words = [...new Set(query.match(/[\p{L}\p{N}]+/gu) || [])].sort((a, b) => b.length - a.length);
+  if (!words.length) return value;
+  const pieces = value.split(new RegExp(`(${words.join('|')})`, 'giu'));
+  return pieces.map((piece, i) => i % 2 ? <mark key={i}>{piece}</mark> : piece);
+}
+
+function normalizeFile(row) {
+  return {
+    id: row.id, path: row.file_path,
+    filename: row.title || row.file_path.split(/[\\/]/).pop(),
+    matchType: row.match_type, excerpt: row.excerpt,
+    categoryId: row.category_id ?? null,
+  };
+}
 
 function App() {
-  const [view, setView] = useState('home');
+  const reduceMotion = useReducedMotion();
   const [folderPath, setFolderPath] = useState('');
+  const [folderId, setFolderId] = useState(null);
+  const [folders, setFolders] = useState([]);
+  const [foldersStatus, setFoldersStatus] = useState('loading');
+  const [foldersRetry, setFoldersRetry] = useState(0);
+  const [pickingFolder, setPickingFolder] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [previewWidth, setPreviewWidth] = useState(() => limitWidth(Number(readPreference('recall.preview-width')) || 44));
+  const [selectMode, setSelectMode] = useState(false);
+  const [marked, setMarked] = useState([]);
+  const [bulkId, setBulkId] = useState('');
+  const [bulkStatus, setBulkStatus] = useState('');
+  const workspaceRef = useRef(null);
+  const exampleRef = useRef(null);
+  const previewPanelRef = useRef(null);
+  const recentListRef = useRef(null);
+  const openPickerRef = useRef(null);
+  const focusSearchOnReturn = useRef(false);
+  const [categories, setCategories] = useState([]);
+  const [categoryId, setCategoryId] = useState(null);
+  const [categoryError, setCategoryError] = useState('');
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [categoryName, setCategoryName] = useState('');
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [deletingCategory, setDeletingCategory] = useState(null);
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  const [libraryPage, setLibraryPage] = useState(null);
+  const [libraryError, setLibraryError] = useState('');
+  const [pageLoading, setPageLoading] = useState(false);
+  const [screen, setScreen] = useState('library');
+  const [history, setHistory] = useState(loadHistory);
+  const [historyError, setHistoryError] = useState('');
+  const [layout, setLayout] = useState(() => readPreference('recall.layout') === 'grid' ? 'grid' : 'list');
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const lastRowRef = useRef(null);
+  const resultsRef = useRef(null);
 
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexStatus, setIndexStatus] = useState('');
+  const [indexProgress, setIndexProgress] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchMode, setSearchMode] = useState('text');
+  const [searchMode, setSearchMode] = useState(textOnly ? 'text' : 'all');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [searchError, setSearchError] = useState('');
+  const [searchWarning, setSearchWarning] = useState('');
+  const [pickerError, setPickerError] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const requestId = useRef(0);
+  const pickInProgress = useRef(false);
 
   const [selectedResult, setSelectedResult] = useState(null);
+  const [suggestion, setSuggestion] = useState(null);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState('');
@@ -57,7 +147,7 @@ function App() {
       typeof window !== 'undefined' &&
       ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window);
     return () => {
-      try { activeRecognitionRef.current?.abort?.(); } catch {}
+      try { activeRecognitionRef.current?.abort?.(); } catch { /* Already stopped or unavailable. */ }
       activeRecognitionRef.current = null;
       mediaStreamRef.current?.getTracks?.().forEach((t) => t.stop());
       mediaStreamRef.current = null;
@@ -144,7 +234,7 @@ function App() {
   };
 
   const startBrowserRecognition = () => {
-    try { activeRecognitionRef.current?.abort?.(); } catch {}
+    try { activeRecognitionRef.current?.abort?.(); } catch { /* Already stopped or unavailable. */ }
     activeRecognitionRef.current = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SpeechRecognition();
@@ -201,7 +291,7 @@ function App() {
       return;
     }
     if (isListening && activeRecognitionRef.current) {
-      try { activeRecognitionRef.current.stop(); } catch {}
+      try { activeRecognitionRef.current.stop(); } catch { /* Already stopped or unavailable. */ }
       return;
     }
     setVoiceError('');
@@ -215,29 +305,230 @@ function App() {
     startBrowserRecognition();
   };
 
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE}/folders`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((available) => {
+        if (controller.signal.aborted) return;
+        setFolders(available);
+        const remembered = available.find((item) => String(item.id) === readPreference('recall.folder')) || available[0];
+        if (remembered) {
+          setFolderId((current) => current ?? remembered.id);
+          setFolderPath((current) => current || remembered.path);
+        }
+        setFoldersStatus('ready');
+      }).catch(() => { if (!controller.signal.aborted) setFoldersStatus('error'); });
+    return () => controller.abort();
+  }, [foldersRetry]);
+
+  useEffect(() => {
+    function focusShortcut(event) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (searchInputRef.current) { setSearchFocused(true); searchInputRef.current.focus(); searchInputRef.current.select(); }
+      else if (screen !== 'library') { focusSearchOnReturn.current = true; setScreen('library'); }
+      else openPickerRef.current?.focus();
+    }
+    window.addEventListener('keydown', focusShortcut);
+    return () => window.removeEventListener('keydown', focusShortcut);
+  }, [screen]);
+
+  useEffect(() => {
+    if (focusSearchOnReturn.current && screen === 'library') {
+      focusSearchOnReturn.current = false;
+      (searchInputRef.current || openPickerRef.current)?.focus();
+    }
+  }, [screen, folderId]);
+
+  useEffect(() => { savePreference('recall.layout', layout); }, [layout]);
+  useEffect(() => { savePreference('recall.preview-width', previewWidth); }, [previewWidth]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE}/categories`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then(setCategories)
+      .catch((error) => {
+        if (error.name !== 'AbortError') setCategoryError('Could not load your categories.');
+      });
+    return () => controller.abort();
+  }, []);
+
+  const categoryRequest = async (path, method, body) => {
+    const response = await fetch(`${API_BASE}${path}`, { method,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === 'string' ? error.detail : 'Could not save the change. Try again.');
+    }
+    return response.status === 204 ? null : response.json();
+  };
+
+  const saveCategory = async (event) => {
+    event.preventDefault();
+    const name = categoryName.trim();
+    if (!name || categoryBusy) return;
+    setCategoryError(''); setCategoryBusy(true);
+    try {
+      const saved = await categoryRequest(editingCategory ? `/categories/${editingCategory.id}` : '/categories',
+        editingCategory ? 'PATCH' : 'POST', {name});
+      setCategories((current) => [...current.filter((item) => item.id !== saved.id), saved]
+        .sort((a,b) => a.name.localeCompare(b.name)));
+      setCategoryName(''); setEditingCategory(null);
+    } catch (error) { setCategoryError(error.message); }
+    finally { setCategoryBusy(false); }
+  };
+
+  const deleteCategory = async (item) => {
+    setCategoryError(''); setCategoryBusy(true);
+    try {
+      await categoryRequest(`/categories/${item.id}`, 'DELETE');
+      setCategories((current) => current.filter((row) => row.id !== item.id));
+      if (categoryId === item.id) {
+        setCategoryId(null); setLibraryPage(null); clearSearch();
+      } else {
+        setSearchResults((current) => current.map((row) => row.categoryId === item.id
+          ? { ...row, categoryId: null } : row));
+        setSelectedResult((current) => current?.categoryId === item.id ? { ...current, categoryId: null } : current);
+      }
+      if (editingCategory?.id === item.id) { setEditingCategory(null); setCategoryName(''); }
+      setDeletingCategory(null);
+      setLibraryRevision((revision) => revision + 1);
+    } catch (error) { setCategoryError(error.message); }
+    finally { setCategoryBusy(false); }
+  };
+
+  const assignCategory = async (id, file) => {
+    setCategoryBusy(true); setPreviewError('');
+    try {
+      await categoryRequest(`/file/${file.id}/category`, 'POST', { category_id: id });
+      const inScope = categoryId == null || (categoryId === 0 ? id == null : categoryId === id);
+      setSelectedResult((current) => current?.id === file.id ? (inScope ? { ...current, categoryId: id } : null) : current);
+      setSearchResults((current) => current.flatMap((row) => row.id !== file.id ? [row] : inScope ? [{ ...row, categoryId: id }] : []));
+      setLibraryRevision((revision) => revision + 1);
+    } catch (error) { setPreviewError(error.message); }
+    finally { setCategoryBusy(false); }
+  };
+
+  const progressBatch = isIndexing ? Math.ceil((indexProgress?.processed ?? 0) / 10) : 0;
+  useEffect(() => {
+    if (!folderId) return;
+    const controller = new AbortController();
+    const filter = categoryId == null ? '' : `&category_id=${categoryId}`;
+    fetch(`${API_BASE}/library?folder_id=${folderId}${filter}`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((data) => {
+        setLibraryPage(data); setLibraryError('');
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') setLibraryError('Cannot read this folder. Check it is available or choose a different one.');
+      });
+    return () => controller.abort();
+  }, [folderId, indexStatus, categoryId, libraryRevision, progressBatch]);
+
+  const loadMore = async () => {
+    if (libraryPage?.next_offset == null || pageLoading) return;
+    setPageLoading(true);
+    try {
+      const filter = categoryId == null ? '' : `&category_id=${categoryId}`;
+      const response = await fetch(`${API_BASE}/library?folder_id=${folderId}&offset=${libraryPage.next_offset}${filter}`);
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setLibraryPage((current) => current === libraryPage
+        ? { ...data, results: [...new Map([...current.results, ...data.results].map((row) => [row.id, row])).values()] }
+        : current);
+    } catch { setLibraryError('Could not load more files. Try again.'); }
+    finally { setPageLoading(false); }
+  };
+
+  useEffect(() => {
+    if (!selectedResult) return;
+    const key = (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) { setSelectedResult(null); lastRowRef.current?.focus(); }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [selectedResult]);
+
+  const openResult = async (result, reveal = false) => {
+    setPreviewError('');
+    try {
+      const response = await fetch(`${API_BASE}/file/${result.id}/open?reveal=${reveal}`, { method: 'POST' });
+      if (!response.ok) {
+        const body = await response.json();
+        throw new Error(body.detail);
+      }
+    } catch (error) {
+      setPreviewError(error.message || 'Could not open the file.');
+    }
+  };
+
   // ───── FOLDER PICKER (desktop only) ─────
   const pickFolder = async () => {
+    if (pickInProgress.current) return;
+    pickInProgress.current = true;
+    setPickingFolder(true); setPickerError('');
     try {
-      const res = await fetch(`${API_BASE}/pick_folder`);
+      const res = await fetch(`${API_BASE}/pick_folder`, { method: 'POST' });
       if (!res.ok) throw new Error();
       const data = await res.json();
-      if (data.folder_path) { setFolderPath(data.folder_path); setIndexStatus(''); }
+      if (data.folder) {
+        try { window.localStorage.setItem('recall.folder', String(data.folder.id)); } catch { /* Session-only. */ }
+        requestId.current += 1;
+        setFolders((rows) => rows.some((row) => row.id === data.folder.id) ? rows : [...rows,data.folder]);
+        setFolderId(data.folder.id);
+        setFolderPath(data.folder.path);
+        setCategoryId(null); setLibraryPage(null);
+        setIndexStatus('');
+        setIndexProgress(null);
+        setSearchResults([]);
+        setSearchQuery(''); setSubmittedQuery(''); setSelectedResult(null);
+        setSearchWarning('');
+        setSearchError('');
+        setIsSearching(false); setScreen('library'); resetSelection();
+        focusSearchOnReturn.current = true;
+        void indexFolder(data.folder.id);
+      }
     } catch {
-      alert('Error selecting folder. Ensure backend is running.');
+      setPickerError('Could not open the folder picker. Try again.');
+    } finally {
+      pickInProgress.current = false;
+      setPickingFolder(false);
     }
   };
 
   // ───── INDEX FOLDER (desktop) ─────
-  const indexFolder = async () => {
-    if (!folderPath) return;
+  const indexFolder = async (targetId = folderId) => {
+    if (!targetId) return;
     setIsIndexing(true); setIndexStatus('indexing');
     try {
       const res = await fetch(`${API_BASE}/index_files`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folder_path: folderPath }),
+        body: JSON.stringify({ folder_id: targetId }),
       });
       if (!res.ok) throw new Error();
+      const submitted = await res.json();
+      setIndexProgress(null);
+      while (true) {
+        const status = await fetch(`${API_BASE}/index_jobs/${submitted.id}`);
+        if (!status.ok) throw new Error();
+        const job = await status.json();
+        setIndexProgress(job);
+        if (job.status === 'error') throw new Error();
+        if (job.status === 'done') break;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
       setIndexStatus('done');
     } catch { setIndexStatus('error'); }
     finally { setIsIndexing(false); }
@@ -254,448 +545,493 @@ function App() {
       const res = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData });
       if (!res.ok) throw new Error();
       setIndexStatus('done');
-      // get the upload folder path for search
-      const folderRes = await fetch(`${API_BASE}/upload_folder`);
-      const folderData = await folderRes.json();
-      setFolderPath(folderData.folder_path);
+      const data = await res.json();
+      setFolderId(data.folder.id);
+      setFolderPath(data.folder.path);
+      setLibraryPage(null);
     } catch { setIndexStatus('error'); }
     finally { setIsIndexing(false); }
   };
 
   // ───── SEARCH ─────
-  const performSearch = async (e) => {
+  const performSearch = async (e, mode = searchMode, value = searchQuery, targetFolder = folderId, targetCategory = categoryId) => {
     if (e) e.preventDefault();
-    if (!searchQuery.trim()) return;
-    setIsSearching(true); setSearchError(''); setSearchResults([]);
+    const query = value.trim();
+    if (!query || !targetFolder) return;
+    const current = ++requestId.current;
+    resetSelection();
+    setIsSearching(true); setSearchError(''); setSearchWarning(''); setSearchResults([]);
+    setSubmittedQuery(query); setSelectedResult(null);
     try {
-      if (searchMode === 'text') {
-        const res = await fetch(`${API_BASE}/ocr_search?qry=${encodeURIComponent(searchQuery)}`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        const normalized = (data || []).map((i) => ({
-          path: i.file_path,
-          filename: i.file_path.split('/').pop(),
-          matchType: 'text',
-        }));
-        setTimeout(() => setSearchResults(normalized), 50);
-      } else {
-        const res = await fetch(`${API_BASE}/full_search?qry=${encodeURIComponent(searchQuery)}&folder_path=${encodeURIComponent(folderPath)}`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        const clipPaths = new Set(data.clip_path || []);
-        const ocrPaths = new Set(data.ocr_path || []);
-        const allPaths = new Set([...clipPaths, ...ocrPaths]);
-        const normalized = [...allPaths].map((p) => ({
-          path: p,
-          filename: p.split('/').pop(),
-          matchType: clipPaths.has(p) && ocrPaths.has(p) ? 'both' : clipPaths.has(p) ? 'visual' : 'text',
-        }));
-        const order = { both: 0, visual: 1, text: 2 };
-        normalized.sort((a, b) => order[a.matchType] - order[b.matchType]);
-        setTimeout(() => setSearchResults(normalized), 50);
+      const params = new URLSearchParams({ q: query, folder_id: targetFolder, mode });
+      if (targetCategory != null) params.set('category_id',targetCategory);
+      const res = await fetch(`${API_BASE}/search?${params}`);
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (current !== requestId.current) return;
+      if (data.visual_unavailable && mode !== 'text') setSearchWarning(
+        mode === 'visual' ? 'No visual index yet. Re-index this folder or use Text.' : 'Text matches only',
+      );
+      setHistory((entries) => addHistory(entries, { query, mode, folderId: targetFolder, categoryId: targetCategory }));
+      setSearchResults(data.results.map(normalizeFile));
+    } catch { if (current === requestId.current) setSearchError('Search failed. Check that Recall is running and the folder is available.'); }
+    finally { if (current === requestId.current) setIsSearching(false); }
+  };
+
+  useEffect(() => { storeHistory(history); }, [history]);
+
+  const runFromHistory = async (entry) => {
+    setHistoryError('');
+    try {
+      const response = await fetch(`${API_BASE}/folders`);
+      if (!response.ok) throw new Error();
+      const target = (await response.json()).find((folder) => folder.id === entry.folderId);
+      if (!target) throw new Error();
+      if (entry.categoryId > 0 && !categories.some((item) => item.id === entry.categoryId)) {
+        setHistoryError('That category no longer exists. Search from All files instead.'); return;
       }
-    } catch { setSearchError('Search failed. Check terminal for backend issues.'); }
-    finally { setIsSearching(false); }
+      if (target.id !== folderId) {
+        savePreference('recall.folder', target.id);
+        setIndexStatus(''); setIndexProgress(null);
+      }
+      if (target.id !== folderId || entry.categoryId !== categoryId) setLibraryPage(null);
+      setSearchFocused(false);
+      setFolderId(target.id); setFolderPath(target.path); setCategoryId(entry.categoryId); setScreen('library');
+      const mode = textOnly ? 'text' : entry.mode;
+      setSearchQuery(entry.query); setSearchMode(mode);
+      await performSearch(null, mode, entry.query, target.id, entry.categoryId);
+    } catch {
+      setHistoryError('That search folder is unavailable. Choose a folder to start a new search.');
+    }
   };
 
-  const getFileIcon = (filename) => {
-    if (!filename) return <File className="h-6 w-6 text-white/35" />;
-    const ext = filename.split('.').pop().toLowerCase();
-    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'tiff', 'bmp'].includes(ext)) return <FileImage className="h-6 w-6 text-white/35" />;
-    if (['txt', 'md', 'pdf', 'csv', 'json'].includes(ext)) return <FileText className="h-6 w-6 text-white/35" />;
-    return <File className="h-6 w-6 text-white/35" />;
+  const previewId = selectedResult?.id;
+  const previewCategory = selectedResult?.categoryId;
+  useEffect(() => {
+    if (!previewId || previewCategory != null) return;
+    const controller = new AbortController();
+    fetch(`${API_BASE}/file/${previewId}/category-suggestion`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!controller.signal.aborted) setSuggestion({ id: previewId, category: data?.category }); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [previewId, previewCategory, categories]);
+
+  const clearSearch = () => {
+    requestId.current += 1;
+    resetSelection();
+    setSearchQuery(''); setSubmittedQuery(''); setSearchResults([]); setSearchError('');
+    setSearchWarning(''); setSelectedResult(null); setIsSearching(false);
+    searchInputRef.current?.focus();
   };
 
-  const isImageFile = (filename) => {
-    if (!filename) return false;
-    return ['png', 'jpg', 'jpeg', 'webp', 'gif', 'tiff', 'bmp'].includes(filename.split('.').pop().toLowerCase());
+  const closePreview = () => {
+    setSelectedResult(null); lastRowRef.current?.focus();
   };
 
-  const isPdfFile = (filename) => {
-    if (!filename) return false;
-    return filename.split('.').pop().toLowerCase() === 'pdf';
+  const resetSelection = () => { setSelectMode(false); setMarked([]); setBulkStatus(''); };
+  const toggleMarked = (id) => {
+    if (categoryBusy) return;
+    setMarked((items) => items.includes(id) ? items.filter((item) => item !== id) : [...items, id]);
+  };
+  const bulkAssign = async (event) => {
+    event.preventDefault();
+    if (!marked.length || categoryBusy) return;
+    const id = bulkId ? Number(bulkId) : null;
+    setCategoryBusy(true); setBulkStatus('');
+    const done = [];
+    try {
+      for (let i = 0; i < marked.length; i += 6) {
+        const results = await Promise.allSettled(marked.slice(i, i + 6).map(async (fileId) => {
+          await categoryRequest(`/file/${fileId}/category`, 'POST', { category_id: id });
+          return fileId;
+        }));
+        for (const result of results) if (result.status === 'fulfilled') done.push(result.value);
+      }
+      const changed = new Set(done);
+      const inScope = categoryId == null || (categoryId === 0 ? id == null : categoryId === id);
+      setSearchResults((rows) => rows.flatMap((row) => !changed.has(row.id) ? [row] : inScope ? [{ ...row, categoryId: id }] : []));
+      setLibraryRevision((revision) => revision + 1);
+      setMarked((items) => items.filter((fileId) => !changed.has(fileId)));
+      setBulkStatus(done.length === marked.length ? `Updated ${done.length} ${done.length === 1 ? 'file' : 'files'}.`
+        : `Updated ${done.length} of ${marked.length} files. Retry the remaining selection.`);
+    } finally { setCategoryBusy(false); }
+  };
+  const setWidthFromPointer = (event) => {
+    const rect = workspaceRef.current?.getBoundingClientRect();
+    if (rect?.width) {
+      const { paddingLeft, paddingRight } = getComputedStyle(workspaceRef.current);
+      const end = Number.parseFloat(paddingRight);
+      const width = rect.width - end - Number.parseFloat(paddingLeft);
+      setPreviewWidth(limitWidth((rect.right - end - event.clientX - 8) / width * 100));
+    }
+  };
+  const chooseResult = (result, event) => {
+    if (selectMode) { toggleMarked(result.id); return; }
+    lastRowRef.current = event.currentTarget;
+    setPreviewError('');
+    setSelectedResult(result);
+    if (event.type === 'click' && event.detail > 0 && window.matchMedia('(max-width: 920px)').matches) {
+      requestAnimationFrame(() => previewPanelRef.current?.scrollIntoView({
+        block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth',
+      }));
+    }
   };
 
-  const matchTag = {
-    visual: { label: 'Visual', icon: <Eye className="h-2.5 w-2.5" />, style: 'bg-[#007bff]/15 text-[#5eb0ff] border-[#007bff]/35' },
-    text:   { label: 'Text',   icon: <AlignLeft className="h-2.5 w-2.5" />, style: 'bg-white/[0.06] text-[#9ca3af] border-white/[0.12]' },
-    both:   { label: 'Both',   icon: <Sparkles className="h-2.5 w-2.5" />, style: 'bg-[#6366f1]/15 text-[#a5b4fc] border-[#6366f1]/35' },
+  const moveSelection = (event, i) => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const rows = resultsRef.current?.querySelectorAll('[data-result]');
+    const index = i + (event.key === 'ArrowDown' ? 1 : -1);
+    if (index < 0) searchInputRef.current?.focus();
+    else if (rows?.[index]) {
+      rows[index].focus();
+      if (selectedResult && !selectMode) rows[index].click();
+    }
   };
 
-  const ResultCard = ({ result }) => {
-    const tag = matchTag[result.matchType];
-    return (
-      <div
-        onClick={() => setSelectedResult(result)}
-        className="group relative flex h-44 cursor-pointer flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[rgba(16,20,32,0.7)] backdrop-blur-md transition-all duration-150 hover:border-[#007bff]/40 hover:shadow-[0_0_24px_rgba(0,123,255,0.12)]"
-      >
-        {result.matchType && (
-          <div className={`absolute left-2 top-2 z-10 flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${tag.style}`}>
-            {tag.icon}{tag.label}
-          </div>
-        )}
-        <div className="flex flex-1 items-center justify-center bg-[#080a12]/80 p-4">
-          {isImageFile(result.filename) ? (
-            <img
-              src={`${API_BASE}/file?path=${encodeURIComponent(result.path)}`}
-              alt={result.filename}
-              className="max-h-full max-w-full object-contain"
-              onError={(e) => { e.target.style.display = 'none'; }}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center">{getFileIcon(result.filename)}</div>
-          )}
-        </div>
-        <div className="border-t border-white/[0.06] p-2.5 transition-colors duration-150 group-hover:bg-[#007bff]/[0.04]">
-          <p className="truncate font-mono text-xs text-[#9ca3af]" title={result.filename}>{result.filename}</p>
-        </div>
-      </div>
-    );
+  const ext = (name) => name.split('.').pop().toLowerCase();
+  const isImage = (name) => /^(png|jpe?g|webp|bmp|tiff?)$/.test(ext(name));
+  const FileGlyph = ({name}) => isImage(name) ? <FileImage size={18}/> : ext(name) === 'pdf' ? <FileText size={18}/> : <File size={18}/>;
+  const folderName = folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath;
+  const categoryLabel = categoryId === 0 ? 'Uncategorized' : categories.find((item) => item.id === categoryId)?.name || 'All files';
+  const chooseCategory = (id) => {
+    resetSelection();
+    setScreen('library');
+    if (id !== categoryId) setLibraryPage(null);
+    setCategoryId(id); setSelectedResult(null); setLibraryError('');
+    if (screen === 'library' && submittedQuery && searchQuery.trim()) performSearch(null, searchMode, searchQuery, folderId, id);
+    else clearSearch();
   };
-
-  const backToSearchMenu = () => {
-    setSelectedResult(null); setSearchQuery(''); setSearchResults([]); setSearchError(''); setIsSearching(false);
-    requestAnimationFrame(() => searchInputRef.current?.focus());
+  const activeResults = submittedQuery ? searchResults : (libraryPage?.results || []).map(normalizeFile);
+  const scopeLabel = [folderName, categoryId == null ? '' : categoryLabel].filter(Boolean).join(' / ');
+  const isWelcome = screen === 'library' && !folderId;
+  const keyboardHint = /mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+  const recentInScope = history.filter((entry) => entry.folderId === folderId).slice(0,4);
+  const recentVisible = searchFocused && !searchQuery && recentInScope.length > 0;
+  const chooseLayout = (view) => setLayout(view);
+  const switchFolder = (event) => {
+    const folder = folders.find((item) => String(item.id) === event.target.value);
+    if (!folder || folder.id === folderId) return;
+    savePreference('recall.folder', folder.id);
+    requestId.current += 1;
+    resetSelection();
+    setFolderId(folder.id); setFolderPath(folder.path); setCategoryId(null); setLibraryPage(null);
+    setLibraryError(''); setIndexProgress(null); setIndexStatus(''); setScreen('library');
+    setSelectedResult(null); setPreviewError('');
+    if (submittedQuery && searchQuery.trim()) void performSearch(null, searchMode, searchQuery, folder.id, null);
+    else {
+      setSubmittedQuery(''); setSearchError(''); setSearchWarning(''); setSearchResults([]); setIsSearching(false);
+    }
+    searchInputRef.current?.focus();
   };
-
-  const showSearchHero = view === 'search' && !searchQuery.trim() && searchResults.length === 0 && !isSearching && !searchError;
+  const moveRecentFocus = (event) => {
+    if (!recentVisible || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const links = Array.from(recentListRef.current?.querySelectorAll('button') || []);
+    if (!links.length) return;
+    event.preventDefault();
+    const index = links.indexOf(document.activeElement);
+    const next = index < 0 ? (event.key === 'ArrowUp' ? links.length - 1 : 0)
+      : index + (event.key === 'ArrowDown' ? 1 : -1);
+    (links[next] || searchInputRef.current)?.focus();
+  };
 
   return (
-    <div className="relative min-h-screen overflow-x-hidden bg-[#0a0c14] font-sans text-white">
-      <div
-        className="pointer-events-none fixed inset-0 opacity-90"
-        style={{ background: 'radial-gradient(ellipse 80% 50% at 50% -20%, rgba(0, 123, 255, 0.18), transparent 55%), radial-gradient(ellipse 60% 40% at 100% 50%, rgba(0, 123, 255, 0.06), transparent 50%), radial-gradient(ellipse 50% 30% at 0% 80%, rgba(99, 102, 241, 0.08), transparent 45%)' }}
-      />
-
-      {/* ── HOME ── */}
-      {view === 'home' && (
-        <div className="relative z-10 mx-auto w-full max-w-2xl px-6 pb-20 pt-14" style={{ animation: 'fadeIn 0.2s ease' }}>
-          <header className="mb-10 text-center sm:text-left">
-            <h1 className="text-2xl font-bold tracking-tight text-white">Recall</h1>
-            <p className="mt-1 text-sm text-[#9ca3af]">Find anything in your files — instantly.</p>
-          </header>
-
-          <div className={`${glassPanel} p-8 sm:p-10`}>
-            <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#007bff]/15 shadow-[0_0_40px_rgba(0,123,255,0.35)] ring-1 ring-[#007bff]/25">
-              {isMobile ? <Upload className="h-8 w-8 text-[#007bff]" strokeWidth={1.75} /> : <FolderOpen className="h-8 w-8 text-[#007bff]" strokeWidth={1.75} />}
-            </div>
-            <h2 className="text-center text-xl font-bold text-white sm:text-2xl">
-              {isMobile ? 'Upload your files' : 'Index your library'}
-            </h2>
-            <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-[#9ca3af]">
-              {isMobile
-                ? 'Upload images and PDFs to scan. We\'ll extract text so you can search through them instantly.'
-                : 'Choose a folder to scan documents and images. We\'ll vectorize content so you can search with text or AI-powered visual queries.'}
-            </p>
-
-            <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
-              {isMobile ? (
-                // ── MOBILE: file upload button ──
-                <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-full bg-[#007bff] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,123,255,0.35)] transition hover:bg-[#0066dd] active:scale-[0.98]">
-                  <Upload className="h-4 w-4" />
-                  {isIndexing ? 'Uploading...' : indexStatus === 'done' ? 'Upload more' : 'Upload files'}
-                  <input type="file" multiple accept="image/*,.pdf" onChange={uploadFiles} className="hidden" />
-                </label>
-              ) : (
-                // ── DESKTOP: folder picker button ──
-                <button
-                  type="button"
-                  onClick={pickFolder}
-                  className="inline-flex items-center justify-center gap-2 rounded-full bg-[#007bff] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,123,255,0.35)] transition hover:bg-[#0066dd] active:scale-[0.98]"
-                >
-                  <FolderOpen className="h-4 w-4" />
-                  Select folder
-                </button>
-              )}
-
-              {(folderPath || indexStatus === 'done') && (
-                <button
-                  type="button"
-                  onClick={() => setView('search')}
-                  className="inline-flex items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#12151f] px-6 py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-[#1a1f2e]"
-                >
-                  <Search className="h-4 w-4 text-[#007bff]" />
-                  Open search
-                </button>
-              )}
-            </div>
-
-            {/* desktop: show folder path + index button */}
-            {!isMobile && folderPath && (
-              <div className="mt-8 space-y-4" style={{ animation: 'fadeSlideIn 0.2s ease' }}>
-                <div className="rounded-xl border border-white/[0.08] bg-[#080a12]/60 p-3 font-mono text-xs leading-relaxed text-[#9ca3af] break-all">
-                  {folderPath}
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={indexFolder}
-                    disabled={isIndexing}
-                    className="rounded-full bg-[#007bff] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_4px_16px_rgba(0,123,255,0.25)] transition hover:bg-[#0066dd] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isIndexing ? 'Indexing…' : indexStatus === 'done' ? 'Done ✓' : 'Index folder'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setView('search')}
-                    className="rounded-full border border-[#007bff]/50 bg-transparent px-5 py-2.5 text-sm font-semibold text-[#5eb0ff] transition hover:bg-[#007bff]/10"
-                  >
-                    Go to search →
-                  </button>
-                </div>
-                {indexStatus === 'error' && (
-                  <p className="flex items-center gap-2 text-sm text-red-400">
-                    <ServerCrash className="h-4 w-4 shrink-0" /> Indexing failed. Check backend logs.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* mobile: upload status */}
-            {isMobile && indexStatus && (
-              <div className="mt-6" style={{ animation: 'fadeSlideIn 0.2s ease' }}>
-                {indexStatus === 'indexing' && (
-                  <p className="text-center text-sm text-[#9ca3af]">Uploading and indexing...</p>
-                )}
-                {indexStatus === 'done' && (
-                  <p className="text-center text-sm text-green-400">✓ Files indexed successfully</p>
-                )}
-                {indexStatus === 'error' && (
-                  <p className="flex items-center justify-center gap-2 text-sm text-red-400">
-                    <ServerCrash className="h-4 w-4 shrink-0" /> Upload failed. Check backend.
-                  </p>
-                )}
-              </div>
-            )}
+    <MotionConfig reducedMotion="user" transition={quickMotion}>
+    <div className={`recall-shell recall-archive ${reduceMotion ? '' : 'recall-motion'}`}>
+      <aside className="recall-sidebar" aria-label="Library navigation">
+        <div className="recall-brand"><div className="recall-logo" aria-hidden="true"><span/><span/><span/></div><strong>Recall</strong></div>
+        <p className="recall-label">Workspace</p>
+        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} aria-current={screen === 'library' && categoryId == null ? 'page' : undefined} onClick={() => chooseCategory(null)}><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} aria-current={screen === 'history' ? 'page' : undefined} onClick={() => { setHistoryError(''); setScreen('history'); }}><History size={17}/> Search history</button>
+        <div className="recall-category-nav">
+          <div className="recall-category-heading"><span className="recall-label">Categories</span>
+            <button type="button" className="recall-icon-button" aria-label="Manage categories" title="Manage categories" onClick={() => setScreen('categories')}><Settings2 size={15}/></button>
           </div>
-
-          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {[
-              { icon: isMobile ? Upload : FolderOpen, title: isMobile ? 'Upload files' : 'Pick folder', desc: isMobile ? 'Upload images and PDFs from your device.' : 'Choose a folder to scan your library.' },
-              { icon: Upload, title: 'Index', desc: 'Run OCR + embeddings so search is instant.' },
-              { icon: Zap, title: 'Search', desc: 'Find files by text or visual intent.' },
-            ].map(({ icon: Icon, title, desc }) => (
-              <div key={title} className="rounded-xl border border-white/[0.08] bg-[rgba(16,20,32,0.45)] p-4 backdrop-blur-md">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#007bff]/12 ring-1 ring-[#007bff]/20">
-                  <Icon className="h-5 w-5 text-[#007bff]" strokeWidth={1.75} />
-                </div>
-                <h3 className="text-sm font-bold text-white">{title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-[#9ca3af]">{desc}</p>
-              </div>
-            ))}
-          </div>
+          {[...categories,{id:0,name:'Uncategorized'}].map((item) => <button type="button" key={item.id}
+            className={`recall-nav ${screen === 'library' && categoryId === item.id ? 'active' : ''}`}
+            aria-current={screen === 'library' && categoryId === item.id ? 'page' : undefined}
+            onClick={() => chooseCategory(item.id)}><span aria-hidden="true" className="archive-category-mark"/><span>{item.name}</span></button>)}
         </div>
-      )}
+        <div className="recall-sidebar-foot"><LockKeyhole size={15}/> Files stay on this device</div>
+      </aside>
 
-      {/* ── SEARCH ── */}
-      {view === 'search' && (
-        <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-col px-6 pb-24 pt-10" style={{ minHeight: '100vh', animation: 'fadeIn 0.2s ease' }}>
-          <div className="mb-8 flex shrink-0 items-center justify-between gap-4">
-            <button type="button" onClick={() => setView('home')} className="text-sm text-[#9ca3af] transition hover:text-white">
-              ← Back
-            </button>
-            {!isMobile && (
-              <div className="hidden max-w-[14rem] truncate font-mono text-[10px] text-[#9ca3af]/80 sm:block" title={folderPath}>
-                {folderPath}
-              </div>
-            )}
+      <main className="recall-main">
+        <header className="recall-top">
+          <div className="recall-folder-title">
+            <HardDrive size={15}/><span>Local library</span>
+            {(folderId || isWelcome) && <span className="archive-top-divider" aria-hidden="true">/</span>}
+            {(folderId || isWelcome) && <span className="archive-top-name" title={folderPath || undefined}>{isWelcome ? 'Setup' : folderName}</span>}
           </div>
+          <div className="recall-actions">
+            {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
+            {isMobile
+              ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
+              : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing || pickingFolder || categoryBusy}><FolderPlus size={15}/> Add folder</button>}
+          </div>
+        </header>
 
-          <div className="mx-auto w-full max-w-2xl shrink-0">
-            <form onSubmit={performSearch} className="relative">
-              <div className={`rounded-2xl p-[2px] transition-[box-shadow] duration-300 ${isListening || isTranscribing ? 'shadow-[0_0_0_2px_rgba(0,123,255,0.85),0_0_28px_rgba(0,123,255,0.35)]' : ''}`}>
-                <div className="relative rounded-2xl">
-                  <div className="pointer-events-none absolute left-4 top-1/2 z-1 -translate-y-1/2">
-                    <Search className={`h-5 w-5 transition-colors ${isListening || isTranscribing ? 'text-[#007bff]' : 'text-[#9ca3af]'}`} />
-                  </div>
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    autoFocus
-                    value={searchQuery}
-                    onChange={(e) => {
-                      if (voiceError) setVoiceError('');
-                      const v = e.target.value;
-                      if (mediaRecorderRef.current?.state === 'recording') {
-                        discardRecordingRef.current = true;
-                        try { mediaRecorderRef.current.stop(); } catch {}
-                        stopMediaStream();
-                        mediaRecorderRef.current = null;
-                        setIsListening(false);
-                      }
-                      if (isListening && activeRecognitionRef.current) {
-                        try { activeRecognitionRef.current.stop(); } catch {}
-                        setIsListening(false);
-                        voiceBaseRef.current = '';
-                        voiceFinalRef.current = '';
-                      }
-                      setSearchQuery(v);
-                    }}
-                    placeholder={
-                      isTranscribing ? 'Transcribing on your machine…'
-                        : isListening && voiceInputMode === 'local' ? 'Recording… click mic when done'
-                        : isListening ? 'Listening… speak your search'
-                        : 'Search your documents, images, and files…'
-                    }
-                    className={`w-full rounded-2xl border bg-[rgba(16,20,32,0.65)] py-4 pl-12 pr-[3.25rem] text-base text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-xl outline-none transition placeholder:text-[#9ca3af]/70 focus:ring-2 focus:ring-[#007bff]/20 ${isListening || isTranscribing ? 'border-[#007bff]/60 focus:border-[#007bff]' : 'border-white/[0.1] focus:border-[#007bff]/50'}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleMicClick}
-                    disabled={isTranscribing}
-                    className={`absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl border transition disabled:cursor-wait disabled:opacity-60 ${isListening || isTranscribing ? 'voice-mic-active border-[#007bff] bg-[#007bff]/25 text-white shadow-[0_0_20px_rgba(0,123,255,0.55)]' : 'border-white/[0.1] bg-[#12151f] text-[#007bff] hover:border-[#007bff]/30'}`}
-                  >
-                    <Mic className={`h-5 w-5 ${isListening || isTranscribing ? 'scale-110' : ''}`} />
-                  </button>
-                </div>
-              </div>
-
-              {(isListening || isTranscribing) && (
-                <div className="mt-3 flex flex-col gap-2 rounded-xl border border-[#007bff]/35 bg-[#007bff]/10 px-3 py-2.5 text-sm text-[#5eb0ff] backdrop-blur-sm">
-                  <div className="flex items-center gap-2">
-                    <span className="relative flex h-2.5 w-2.5 shrink-0">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#007bff] opacity-75" />
-                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#007bff]" />
-                    </span>
-                    <span className="font-medium text-white">
-                      {isTranscribing ? 'Transcribing locally' : voiceInputMode === 'local' ? 'Recording' : 'Listening'}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {voiceError && !isListening && !isTranscribing && (
-                <div className="mt-2 space-y-2">
-                  <p className="text-sm text-amber-200/90">{voiceError}</p>
-                  {voiceInputMode === 'local' && speechSupportedRef.current && (
-                    <button type="button" className="text-xs font-medium text-[#5eb0ff] underline" onClick={() => { setVoiceInputMode('browser'); setVoiceError(''); }}>
-                      Try browser speech again
-                    </button>
-                  )}
-                </div>
-              )}
-            </form>
-
-            {/* mode toggle — hide Full Scan on mobile */}
-            <div className="mt-5 inline-flex rounded-full border border-white/[0.08] bg-[rgba(12,14,22,0.6)] p-1 backdrop-blur-md">
-              {!isMobile && (
-                <button
-                  type="button"
-                  onClick={() => setSearchMode('smart')}
-                  className={`rounded-full px-5 py-2 text-sm font-semibold transition ${searchMode === 'smart' ? 'bg-[#007bff] text-white shadow-[0_4px_14px_rgba(0,123,255,0.35)]' : 'text-[#9ca3af] hover:text-white'}`}
-                >
-                  Full Scan
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSearchMode('text')}
-                className={`rounded-full px-5 py-2 text-sm font-semibold transition ${searchMode === 'text' ? 'bg-[#007bff] text-white shadow-[0_4px_14px_rgba(0,123,255,0.35)]' : 'text-[#9ca3af] hover:text-white'}`}
-              >
-                Scan docs
+        {pickerError && <div role="alert" className="recall-banner">{pickerError}</div>}
+        {screen === 'categories' ? (
+          <section className="recall-history" aria-label="Manage categories">
+            <header className="recall-results-header"><div><h1>Categories</h1><p>Organize Recall’s index without moving or renaming files on disk.</p></div></header>
+            <form className="recall-category-form" onSubmit={saveCategory}>
+              <label>{editingCategory ? 'Rename category' : 'New category'}
+                <input value={categoryName} maxLength={60} onChange={(event) => setCategoryName(event.target.value)} placeholder="e.g. College"/>
+              </label>
+              <button type="submit" className="recall-button primary" disabled={categoryBusy || !categoryName.trim()}>
+                {editingCategory ? <Pencil size={15}/> : <Plus size={15}/>} {editingCategory ? 'Save name' : 'Add category'}
               </button>
-            </div>
-          </div>
-
-          {showSearchHero && (
-            <div className={`${glassPanel} mx-auto mt-10 w-full max-w-2xl p-8 sm:p-10`} style={{ animation: 'fadeSlideIn 0.25s ease' }}>
-              <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-[#007bff]/15 shadow-[0_0_48px_rgba(0,123,255,0.4)] ring-1 ring-[#007bff]/30">
-                {searchMode === 'smart' ? <Camera className="h-9 w-9 text-[#007bff]" strokeWidth={1.5} /> : <FileText className="h-9 w-9 text-[#007bff]" strokeWidth={1.5} />}
-              </div>
-              <h2 className="text-center text-2xl font-bold text-white">
-                {searchMode === 'smart' ? 'Ready to scan images' : 'Ready to scan documents'}
-              </h2>
-              <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-[#9ca3af]">
-                {searchMode === 'smart'
-                  ? 'Use natural language to find files by visual content.'
-                  : 'Search inside text and OCR across your files.'}
-              </p>
-              <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row">
-                <button type="button" onClick={() => searchInputRef.current?.focus()} className="inline-flex items-center justify-center gap-2 rounded-full bg-[#007bff] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,123,255,0.35)] transition hover:bg-[#0066dd]">
-                  <Camera className="h-4 w-4" /> Start searching
+              {editingCategory && <button type="button" className="recall-button" onClick={() => { setEditingCategory(null); setCategoryName(''); }}>Cancel</button>}
+            </form>
+            {categoryError && <p role="alert" className="recall-banner">{categoryError}</p>}
+            <ul className="recall-category-list">
+              {categories.map((item) => <li key={item.id}>
+                <div className="recall-category-name"><Tag size={16}/><span>{item.name}</span></div>
+                {deletingCategory?.id === item.id ? <div className="recall-category-actions">
+                  <span className="recall-muted">Files will become uncategorized.</span>
+                  <button type="button" className="recall-button danger" onClick={() => deleteCategory(item)} disabled={categoryBusy}>Remove category</button>
+                  <button type="button" className="recall-button" onClick={() => setDeletingCategory(null)}>Cancel</button>
+                </div> : <div className="recall-category-actions">
+                  <button type="button" className="recall-icon-button" aria-label={`Rename ${item.name}`} onClick={() => { setCategoryError(''); setEditingCategory(item); setCategoryName(item.name); }}><Pencil size={15}/></button>
+                  <button type="button" className="recall-icon-button" aria-label={`Delete ${item.name}`} onClick={() => setDeletingCategory(item)}><Trash2 size={15}/></button>
+                </div>}
+              </li>)}
+            </ul>
+          </section>
+        ) : screen === 'history' ? (
+          <section className="recall-history" aria-label="Search history">
+            <header className="recall-results-header">
+              <div><h1>Search history</h1><p>Your last 20 searches, stored on this device.</p></div>
+              {history.length > 0 && <button type="button" className="recall-button" onClick={() => setHistory([])}><Trash2 size={15}/> Clear history</button>}
+            </header>
+            {historyError && <p className="recall-banner" role="alert">{historyError}</p>}
+            {history.length ? <ul className="recall-history-list">
+              {history.map((entry) => <li key={JSON.stringify([entry.query, entry.mode, entry.folderId, entry.categoryId])}>
+                <button type="button" className="recall-history-link" onClick={() => runFromHistory(entry)}>
+                  <History size={16}/><span><strong>{entry.query}</strong><small>{modeLabels[entry.mode]} · {new Date(entry.time).toLocaleString()}</small></span>
                 </button>
-                {!isMobile && (
-                  <button type="button" onClick={pickFolder} className="inline-flex items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#12151f] px-6 py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-[#1a1f2e]">
-                    <Upload className="h-4 w-4 text-[#007bff]" /> Choose folder
-                  </button>
-                )}
+                <button type="button" className="recall-icon-button" aria-label={`Remove ${entry.query} from history`} onClick={() => setHistory((entries) => removeHistory(entries, entry))}><X size={16}/></button>
+              </li>)}
+            </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
+          </section>
+        ) : !folderId ? (
+          <section className="archive-welcome" aria-labelledby="recall-welcome-title">
+            <div className="archive-welcome-copy">
+              <span className="archive-eyebrow"><span/> First launch</span>
+              <h1 id="recall-welcome-title">Start with a folder.</h1>
+              <p>Find PDFs, scans, and photos by the words inside them. Recall only indexes folders you choose.</p>
+              <div className="archive-welcome-actions">
+                {foldersStatus === 'loading' ? <span role="status">Opening your library…</span>
+                  : foldersStatus === 'error' ? <><span role="alert">Couldn’t connect to Recall’s local library.</span>
+                    <button className="recall-button" type="button" onClick={() => { setFoldersStatus('loading'); setFoldersRetry((current) => current + 1); }}>Try again</button></>
+                  : !isMobile && <button ref={openPickerRef} type="button" className="recall-button primary archive-start" disabled={pickingFolder} onClick={pickFolder}>
+                    <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'}
+                  </button>}
+                <button type="button" className="archive-example-link" onClick={() => {
+                  exampleRef.current?.focus({ preventScroll: true });
+                  exampleRef.current?.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' });
+                }}>View sample search <ArrowRight size={14}/></button>
               </div>
+              <div className="archive-privacy"><LockKeyhole size={13}/> No account or upload needed.</div>
             </div>
-          )}
-
-          <div className="mt-10 min-h-0 flex-1 overflow-y-auto">
-            {!showSearchHero && !isSearching && !isListening && !isTranscribing && (searchQuery.trim() || searchResults.length > 0) && (
-              <div className="mb-6 flex items-center justify-center">
-                <button type="button" onClick={backToSearchMenu} className="inline-flex items-center gap-2 rounded-full border border-white/[0.12] bg-[#12151f] px-5 py-2.5 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-[#1a1f2e]">
-                  <Search className="h-4 w-4 text-[#007bff]" /> Back to search menu
-                </button>
-              </div>
-            )}
-
-            {isSearching ? (
-              <div className="flex h-40 items-center justify-center">
-                <div className="flex items-center gap-3 font-mono text-sm text-[#9ca3af]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#007bff]" style={{ animation: 'bounce 0.5s infinite' }} />
-                  Searching…
+            <SearchExample exampleRef={exampleRef}/>
+          </section>
+        ) : (
+          <>
+            <section className="recall-search-section" aria-label="Search library">
+              <div className="recall-search-anchor"
+                onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false); }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && recentVisible) {
+                    event.preventDefault(); searchInputRef.current?.focus(); setSearchFocused(false);
+                  } else moveRecentFocus(event);
+                }}>
+              <form className="recall-search" onSubmit={performSearch}>
+                <Search size={21} className="archive-search-icon"/>
+                <input type="search" ref={searchInputRef} aria-label="Search indexed files" maxLength={180} value={searchQuery} onFocus={() => setSearchFocused(true)}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown' && !recentVisible) {
+                      event.preventDefault(); resultsRef.current?.querySelector('[data-result]')?.focus();
+                    }
+                  }} placeholder={textOnly ? 'Search by filename or words inside' : 'Search by filename, words inside, or what’s pictured'}/>
+                {!searchQuery && !isMobile && <kbd className="recall-search-shortcut" title="Focus search">{keyboardHint}</kbd>}
+                <div className="archive-search-scope">
+                  <Motion.span key={`${folderId}/${categoryId}`} className="archive-scope-text"
+                    initial={reduceMotion ? false : { opacity: 0.5 }}
+                    animate={{ opacity: 1 }}>
+                    <FolderOpen size={15}/><span title={scopeLabel}>{scopeLabel || 'Indexed folder'}</span>
+                    {folders.length > 1 && <ChevronDown size={13}/>}
+                  </Motion.span>
+                  {folders.length > 1 && <select className="archive-scope-select" aria-label="Indexed folder" value={folderId} onFocus={() => setSearchFocused(false)}
+                    onChange={switchFolder} disabled={isIndexing || categoryBusy}>
+                    {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
+                  </select>}
                 </div>
+                {searchQuery && <button type="button" className="recall-icon-button" title="Clear search" aria-label="Clear search" onClick={clearSearch}><X size={16}/></button>}
+                {!desktopApi && <button type="button" className={`recall-icon-button ${isListening ? 'on' : ''}`} title="Voice input" aria-label="Voice input" aria-pressed={isListening} onClick={handleMicClick} disabled={isTranscribing}><Mic size={16}/></button>}
+                <button type="submit" className="recall-button primary" disabled={!searchQuery.trim()}>Search <kbd>↵</kbd></button>
+              </form>
+              <AnimatePresence>
+              {recentVisible && <Motion.div ref={recentListRef} className="recall-quick-history" aria-label="Recent searches"
+                initial={reduceMotion ? false : { opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0, transition: { duration: 0.09 } }}>
+                <span className="recall-label">Recent in this folder</span>
+                {recentInScope.map((entry) => <button type="button" key={JSON.stringify([entry.query, entry.mode, entry.categoryId])}
+                  className="recall-history-link" onClick={() => runFromHistory(entry)}><History size={15}/><span>{entry.query}</span></button>)}
+              </Motion.div>}
+              </AnimatePresence>
               </div>
-            ) : searchError ? (
-              <div className="mt-10 text-center font-mono text-sm text-red-400">{searchError}</div>
-            ) : searchResults.length > 0 ? (
-              <div className="grid grid-cols-2 gap-3 pb-8 sm:grid-cols-3 md:grid-cols-4" style={{ animation: 'fadeIn 0.2s ease' }}>
-                {searchResults.map((result, idx) => <ResultCard key={idx} result={result} />)}
+              <div className="recall-search-meta">
+                {textOnly ? <span className="archive-mode-note"><span/> Filename &amp; text search</span>
+                : <div className="recall-segmented" aria-label="Search mode">
+                  {(textOnly ? ['text'] : ['all','text','visual']).map((mode) =>
+                    <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => {
+                      setSearchMode(mode);
+                      if (submittedQuery && searchQuery.trim()) performSearch(null, mode);
+                    }}>{modeLabels[mode]}</button>)}
+                </div>}
+                {searchWarning && <span className="recall-muted" role="status">{searchWarning}</span>}
               </div>
-            ) : searchQuery && !isSearching ? (
-              <div className="mt-20 text-center font-mono text-sm text-[#9ca3af]/80">No results found.</div>
-            ) : null}
-          </div>
-        </div>
-      )}
+              {voiceError && <p className="recall-muted" role="status">{voiceError}</p>}
+              {(isListening || isTranscribing) && <p className="recall-muted" role="status">{isTranscribing ? 'Transcribing…' : 'Listening…'}</p>}
+            </section>
 
-      {/* ── PREVIEW ── */}
-      {selectedResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0c14]/92 backdrop-blur-md" style={{ animation: 'fadeIn 0.15s ease' }}>
-          <button type="button" onClick={() => setSelectedResult(null)} className="absolute right-6 top-6 rounded-lg p-2 text-[#9ca3af] transition hover:bg-white/5 hover:text-white">
-            <X className="h-6 w-6" />
-          </button>
-          <div className="flex h-[80vh] w-full max-w-4xl flex-col px-6">
-            <div className="mb-4 self-start break-all rounded-xl border border-[#007bff]/25 bg-[#007bff]/10 px-4 py-2 font-mono text-xs text-[#5eb0ff]">
-              {selectedResult.path}
-            </div>
-            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#080a12]/90 p-8">
-              {isImageFile(selectedResult.filename) ? (
-                <img
-                  src={`${API_BASE}/file?path=${encodeURIComponent(selectedResult.path)}`}
-                  alt={selectedResult.filename}
-                  className="max-h-full max-w-full object-contain"
-                  onError={(e) => { e.target.style.display = 'none'; }}
-                />
-              ) : isPdfFile(selectedResult.filename) ? (
-                <iframe src={`${API_BASE}/file?path=${encodeURIComponent(selectedResult.path)}`} title={selectedResult.filename} className="h-full w-full" />
-              ) : (
-                <div className="flex flex-col items-center gap-4 text-[#9ca3af]">
-                  {getFileIcon(selectedResult.filename)}
-                  <span className="font-mono text-xs">Preview not available for this file type</span>
+            <div ref={workspaceRef} style={{ '--preview-width': `${previewWidth}%` }} className={`recall-content ${selectedResult ? 'with-preview' : ''}`}>
+              <section className="recall-results" aria-label="Files">
+                <header className="recall-results-header">
+                  <div><h1>{submittedQuery ? (categoryId == null ? 'Search results' : `Search in ${categoryLabel}`) : categoryLabel}</h1>
+                    <p>{submittedQuery ? (isSearching ? 'Searching…' : `${activeResults.length} ${activeResults.length === 1 ? 'match' : 'matches'}`) : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'}` : folderName}</p>
+                  </div>
+                  <div className="recall-result-controls">
+                  <button type="button" className="recall-button" aria-pressed={selectMode} disabled={categoryBusy || (!selectMode && !activeResults.length)}
+                    onClick={() => { if (selectMode) resetSelection(); else { setSelectMode(true); setBulkId(''); setSelectedResult(null); } }}>{selectMode ? 'Done selecting' : 'Select files'}</button>
+                  <div className="recall-segmented icon-segmented" aria-label="Result layout">
+                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><List size={17}/></button>
+                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><LayoutGrid size={16}/></button>
+                  </div>
+                  </div>
+                </header>
+                {selectMode && <form className="recall-bulk" onSubmit={bulkAssign}>
+                  <strong>{marked.length} selected</strong>
+                  <select className="recall-select" aria-label="Category for selected files" value={bulkId} disabled={categoryBusy}
+                    onChange={(event) => setBulkId(event.target.value)}>
+                    <option value="">Uncategorized</option>
+                    {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                  <button className="recall-button primary" disabled={!marked.length || categoryBusy}>{categoryBusy ? 'Applying…' : 'Apply category'}</button>
+                  {bulkStatus && <small role="status">{bulkStatus}</small>}
+                </form>}
+                {libraryError && !submittedQuery && <p className="recall-banner" role="alert">{libraryError}</p>}
+                {searchError ? <div className="recall-empty compact" role="alert"><h2>Search couldn’t finish</h2><p>{searchError}</p><button className="recall-button" onClick={performSearch}>Try again</button></div>
+                  : isSearching || (!submittedQuery && !libraryPage && !libraryError) ? <div className="recall-empty compact" role="status">{isSearching ? 'Searching your library…' : 'Loading your files…'}</div>
+                  : activeResults.length ? (
+                    <>
+                    {layout === 'list' && <div className="archive-result-columns" aria-hidden="true">
+                      <span>Name</span>{(submittedQuery || selectMode) && <span>{selectMode ? 'Selected' : 'Match'}</span>}
+                    </div>}
+                    <div ref={resultsRef} className={`recall-file-list ${layout === 'grid' ? 'grid-mode' : ''}`}>
+                      {activeResults.map((result,i) => (
+                        <button type="button" key={result.id} data-result tabIndex={0}
+                          aria-pressed={selectMode ? marked.includes(result.id) : selectedResult?.id === result.id} className="recall-file-row"
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !isMobile && !selectMode) {
+                              event.preventDefault(); chooseResult(result,event); void openResult(result);
+                            } else moveSelection(event,i);
+                          }} onDoubleClick={() => { if (!isMobile && !selectMode) void openResult(result); }}
+                          onClick={(event) => chooseResult(result,event)}>
+                          <div className="recall-thumbnail">
+                            {isImage(result.filename) && (layout === 'grid' || ['visual','both'].includes(result.matchType?.toLowerCase()))
+                              ? <img loading="lazy" alt="" src={`${API_BASE}/file/${result.id}`}/>
+                              : <FileGlyph name={result.filename}/>}
+                          </div>
+                          <div className="recall-file-copy">
+                            <span className="recall-file-name" title={result.filename}>{result.filename}</span>
+                            <span className="recall-file-location">{[detailFolder(result.path, folderPath) || folderName, categories.find((item) => item.id === result.categoryId)?.name].filter(Boolean).join(' · ')}</span>
+                            {result.excerpt && <span className="recall-excerpt"><Highlight value={result.excerpt} query={submittedQuery}/></span>}
+                          </div>
+                          {selectMode ? <span className="recall-file-check" aria-hidden="true">{marked.includes(result.id) ? '✓' : ''}</span>
+                            : result.matchType && <span className="recall-file-kind" data-match={result.matchType.toLowerCase()}>{matchLabels[result.matchType.toLowerCase()] || result.matchType}</span>}
+                        </button>
+                      ))}
+                    </div>
+                    </>
+                  ) : <div className="recall-empty compact">
+                    <div className="recall-empty-icon"><Search size={23}/></div>
+                    <h2>{submittedQuery ? 'No matches' : categoryId == null ? (isIndexing ? 'Getting your files ready' : 'No indexed files yet') : 'No files in this category'}</h2>
+                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : categoryId == null ? (isIndexing ? 'You can search as files become ready.' : 'Choose a folder with PDFs or images, or re-index this folder.') : 'Find a file in All files and assign a category in its preview.'}</p>
+                  </div>}
+                {!submittedQuery && libraryPage?.next_offset != null && <div className="recall-pagination">
+                  <button type="button" className="recall-button" disabled={pageLoading} onClick={loadMore}>{pageLoading ? 'Loading…' : 'Load more files'}</button>
+                </div>}
+              </section>
+              {selectedResult && <div className="recall-preview-grip" tabIndex={0} role="separator" aria-label="Resize file preview"
+                aria-orientation="vertical" aria-valuemin={34} aria-valuemax={57} aria-valuenow={Math.round(previewWidth)}
+                onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); setWidthFromPointer(event); }}
+                onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setWidthFromPointer(event); }}
+                onKeyDown={(event) => {
+                  const widths = { ArrowLeft: previewWidth + 2, ArrowRight: previewWidth - 2, Home: 34, End: 57 };
+                  if (!(event.key in widths)) return;
+                  event.preventDefault(); setPreviewWidth(limitWidth(widths[event.key]));
+                }}/>}
+              {selectedResult && <Motion.aside ref={previewPanelRef} className="recall-preview" aria-label="File preview"
+                initial={reduceMotion ? false : { opacity: 0.68, x: 7 }}
+                animate={{ opacity: 1, x: 0 }}>
+                <div className="recall-preview-top">
+                  <div><span className="recall-label">Preview · {ext(selectedResult.filename).toUpperCase()}</span><h2 title={selectedResult.filename}>{selectedResult.filename}</h2></div>
+                  <button className="recall-icon-button" type="button" aria-label="Close preview" onClick={closePreview}><X size={17}/></button>
                 </div>
-              )}
+                {!isMobile && <div className="recall-preview-actions">
+                  <button className="recall-button primary" onClick={() => openResult(selectedResult)}><ArrowDownRight size={15}/> Open file</button>
+                  <button className="recall-button" onClick={() => openResult(selectedResult,true)}><FolderOpen size={14}/> Show in folder</button>
+                </div>}
+                <div className="archive-preview-scroll">
+                <Motion.div key={selectedResult.id} className="recall-preview-body"
+                  initial={reduceMotion ? false : { opacity: 0.84 }} animate={{ opacity: 1 }}>
+                  {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onError={() => setPreviewError('Image preview is unavailable.')}/>
+                    : ext(selectedResult.filename) === 'pdf' ? (desktopApi
+                      ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
+                        <figcaption>Page 1 · Open the file to view all pages</figcaption></figure>
+                      : <iframe title={selectedResult.filename} src={`${API_BASE}/file/${selectedResult.id}`}/>)
+                    : <p className="recall-muted">Preview unavailable for this file type.</p>}
+                </Motion.div>
+                {previewError && <p role="alert" className="recall-banner">{previewError}</p>}
+                <div className="recall-preview-category">
+                  <label htmlFor="recall-file-category">Category</label>
+                  <select id="recall-file-category" className="recall-select" value={selectedResult.categoryId ?? ''}
+                    disabled={categoryBusy} onChange={(event) => assignCategory(event.target.value ? Number(event.target.value) : null, selectedResult)}>
+                    <option value="">Uncategorized</option>
+                    {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </div>
+                {selectedResult.categoryId == null && suggestion?.id === selectedResult.id && suggestion.category &&
+                  <div className="recall-preview-category recall-category-suggestion">
+                    <span>Suggested from local file text</span>
+                    <button type="button" className="recall-button" disabled={categoryBusy}
+                      onClick={() => assignCategory(suggestion.category.id, selectedResult)}>
+                      Apply {suggestion.category.name}
+                    </button>
+                  </div>}
+                <div className="archive-preview-path"><small className="recall-preview-path" title={selectedResult.path}>Folder: {detailFolder(selectedResult.path, folderPath) || folderName}</small></div>
+                </div>
+              </Motion.aside>}
             </div>
-          </div>
-        </div>
-      )}
-
-      <style>{`
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
-        @keyframes voiceMicPulse {
-          0%, 100% { box-shadow: 0 0 16px rgba(0,123,255,0.45), 0 0 0 1px rgba(0,123,255,0.4); }
-          50% { box-shadow: 0 0 28px rgba(0,123,255,0.75), 0 0 0 1px rgba(0,123,255,0.65); }
-        }
-        .voice-mic-active { animation: voiceMicPulse 1.1s ease-in-out infinite; }
-        *::-webkit-scrollbar { width: 6px; height: 6px; }
-        *::-webkit-scrollbar-thumb { background: rgba(0,123,255,0.25); border-radius: 999px; }
-      `}</style>
+            <footer className="recall-status" aria-label="Library status">
+              <span role="status">{indexStatus === 'error' ? 'Indexing failed. Check that the folder is available.' : isIndexing
+                ? (indexProgress?.total > 0 ? `Indexing · ${indexProgress.processed ?? 0} of ${indexProgress.total} checked` : 'Preparing to index…')
+                : indexStatus === 'done' ? `Index up to date${indexProgress?.failed ? ` · ${indexProgress.failed} skipped` : ''}`
+                : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'} in this view` : 'Local library'}</span>
+              {isIndexing && indexProgress?.total > 0 && <progress aria-label="Files indexed" value={indexProgress.processed ?? 0} max={indexProgress.total}/>}
+              {indexStatus === 'error' && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()}>Retry indexing</button>}
+              <small><LockKeyhole size={12}/> On this device</small>
+            </footer>
+          </>
+        )}
+      </main>
     </div>
+    </MotionConfig>
   );
 }
 

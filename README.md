@@ -1,225 +1,77 @@
 # Recall
 
-> An offline, privacy-first universal file search engine. Find anything across your documents and images using text search, AI-powered visual recognition, and voice input — all running locally on your machine.
+A local desktop search tool for PDFs, scans, screenshots, and photos. Choose a
+folder, index it, then search with **All**, **Text**, or **Visual**. Use the
+excerpt or thumbnail to spot a match, preview it, or open it on your computer.
 
----
+## Desktop app
 
-## What it does
+See [the desktop setup guide](docs/desktop.md) to launch Recall in a
+pywebview window. The app starts its own local service and opens a native
+folder picker. This build runs from source; installers are not included.
 
-Recall lets you point to a folder on your machine and search through it using natural language. It combines OCR text extraction with visual AI embeddings so you can find a document by its content ("aadhaar"), find a photo by what's in it ("dog", "wedding", "beach"), or speak your query in any language.
+## Browser development quick start (Linux)
 
-Everything runs locally. No cloud, no API keys, no internet required after setup.
+Prerequisites: Python 3.12, Node.js 22+, SQLite with FTS5, Tesseract, Poppler,
+and Tk for the folder picker. Install English Tesseract data; Hindi data is
+optional. FFmpeg is only needed for local voice transcription.
 
----
-
-## Folder Structure
-
-```
-RECALL/
-├── backend/
-│   ├── main.py                  # FastAPI server, all routes
-│   ├── process.py               # Full search pipeline (OCR + CLIP merge)
-│   ├── requirements.txt
-│   ├── recall.db                # SQLite index (auto created)
-│   ├── db/
-│   │   ├── __init__.py
-│   │   └── db_utils.py          # All SQLite operations
-│   ├── models/
-│   │   ├── __init__.py
-│   │   ├── CLIP.py              # CLIP visual embedding
-│   │   └── OCR.py               # Tesseract OCR extraction
-│   ├── process_folder/
-│   │   ├── __init__.py
-│   │   ├── process_clip.py      # Run CLIP on a folder
-│   │   └── process_ocr.py       # Run OCR on a folder + PDF handling
-│   └── observer/
-│       └── observer.py          # Watchdog folder monitor
-├── recall-frontend/
-│   ├── src/
-│   │   ├── App.jsx              # Single page React app
-│   │   ├── main.jsx
-│   │   └── index.css
-│   ├── vite.config.js
-│   └── package.json
-├── start.sh                     # One command to start everything
-└── docker-compose.yml           # Docker setup
+On Arch:
+```sh
+sudo pacman -S tk tesseract tesseract-data-eng tesseract-data-hin poppler
 ```
 
----
-
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Frontend | Vite + React + Tailwind CSS |
-| Backend | Python FastAPI |
-| OCR | Tesseract (pytesseract) |
-| Object Recognition | CLIP (openai/clip-vit-base-patch32) |
-| Database | SQLite |
-| PDF Handling | pdf2image + poppler |
-| Voice Input | Web Speech API (browser) + Whisper (local fallback) |
-| Mobile | Capacitor (Android APK from web app) |
-| Distribution | Docker + start.sh |
-
----
-
-## How It Works
-
-### Indexing Pipeline
-
-```
-User selects folder
-        ↓
-File scanner detects images and PDFs
-        ↓
-PDFs → converted to images page by page (pdf2image)
-        ↓
-Each file runs:
-  ├── Tesseract OCR → extracts all text
-  └── (Full Search only) CLIP → generates visual embedding live
-        ↓
-OCR text saved to SQLite with file path
-        ↓
-Index ready — all future text searches are instant SQL queries
+From the repository root:
+```sh
+python3 -m venv backend/venv
+backend/venv/bin/pip install -r backend/requirements-core.txt
+npm --prefix recall-frontend ci
+bash start.sh
 ```
 
-### Search Modes
+Open http://127.0.0.1:5173 and choose a folder to start indexing.
+The loopback-only API is at http://127.0.0.1:8000. Do not expose it to
+the internet or use it as the backend for a public demo.
 
-**Text Search**
-Queries the SQLite index using SQL `LIKE` matching against extracted OCR text. Instant after indexing. Best for documents, cards, forms, any file with readable text.
+### Optional visual search (Linux CPU)
 
-**Full Search (Smart Search)**
-Runs the user's query through both the SQLite OCR index and CLIP visual similarity live. Results are tagged by match source — Visual, Text, or Both. Files matched by both sources are ranked highest.
-
-### Voice Input
-
-The search bar supports two voice modes that switch automatically:
-
-1. **Browser Speech API** — uses the browser's built-in speech recognition (requires internet for Chrome as it routes through Google's servers)
-2. **Local Whisper fallback** — if the browser speech API fails (VPN, firewall, offline), Recall falls back to recording a clip and transcribing it locally via the `/transcribe` endpoint using OpenAI Whisper running on your machine
-
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.12
-- Node.js 18+
-- Tesseract system package
-- poppler (for PDF support)
-
-**Arch Linux**
-```bash
-sudo pacman -S tesseract tesseract-data-eng tesseract-data-hin poppler
+Install the visual dependencies, then re-index. The first visual index
+downloads the CLIP model; later runs may use the cached model.
+```sh
+backend/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu torchvision==0.25.0+cpu
+backend/venv/bin/pip install transformers==5.3.0
 ```
 
-**Mac**
-```bash
-brew install tesseract poppler
+Text indexing works without those dependencies. In **All** mode, Recall reports
+when it can only return text results. To force Hugging Face models to use only
+an existing cache, run with `HF_HUB_OFFLINE=1`. Browser voice recognition
+is optional and may use an online provider. The local Whisper path requires
+separate dependencies and cached model weights.
+
+## What gets indexed
+
+- Nested PDFs and supported raster images. Embedded PDF text is used first;
+  pages without text run through OCR. Files outside the selected folder and
+  symlinks are not included in results.
+- An index run skips unchanged files and removes deleted entries. Re-index
+  after editing or moving files; continuous watching is not enabled.
+- SQLite stores text, remembered folders, and optional cached image embeddings.
+  Set `RECALL_DB_PATH` to use a separate database. On migration a non-empty
+  older index is backed up as `<database>.pre-revamp.bak`. Keep that file
+  private; it can contain extracted text and local filenames.
+
+## Browse, organize, and revisit searches
+
+The workspace opens on your selected folder. Browse in a list or grid, and use the side preview to open files without leaving your results. Categories are local labels, not disk folders. Assign a category in the preview, or create, rename, and delete categories under **Manage categories**. Removing one returns its files to **Uncategorized**. Suggestions use a few local filename and OCR phrases and only apply if you accept. Search history keeps the last 20 successful searches on this browser and can be cleared or removed individually.
+
+## Verification
+
+```sh
+PYTHONPATH=backend backend/venv/bin/python -m unittest discover -s backend/tests
+backend/venv/bin/python scripts/benchmark_recall.py --files 110
+npm --prefix recall-frontend run build
 ```
 
-**Ubuntu / Debian**
-```bash
-sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin poppler-utils
-```
-
-### Install
-
-```bash
-# clone the repo
-git clone https://github.com/mishant07/Recall
-cd Recall
-
-# set up python venv
-cd backend
-python3.12 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cd ..
-
-# install frontend dependencies
-cd recall-frontend
-npm install
-cd ..
-```
-
-### Run
-
-```bash
-chmod +x start.sh
-./start.sh
-```
-
-Opens:
-- Frontend → `http://localhost:5173`
-- Backend API → `http://localhost:8000`
-- API docs → `http://localhost:8000/docs`
-
-### Docker
-
-```bash
-docker compose up --build
-```
-
-Runs on all platforms — Windows, Mac, Linux. First build downloads AI models (~1.3GB), cached forever after.
-
----
-
-## API Endpoints
-
-| Method | Route | Description |
-|---|---|---|
-| `GET` | `/` | Health check |
-| `GET` | `/pick_folder` | Opens native OS folder picker |
-| `POST` | `/index_files` | Index a folder via OCR |
-| `GET` | `/ocr_search?qry=` | Text search against OCR index |
-| `GET` | `/full_search?qry=&folder_path=` | OCR + CLIP combined search |
-| `POST` | `/upload` | Upload files (mobile) |
-| `GET` | `/upload_folder` | Get upload folder path |
-| `GET` | `/file?path=` | Serve a file for preview |
-| `POST` | `/transcribe` | Local Whisper voice transcription |
-| `DELETE` | `/delete_ocr_record` | Remove a file from the index |
-
----
-
-## Planned Improvements
-
-### Model Selection
-
-One of the biggest planned features is letting users choose which AI models power Recall based on their hardware and accuracy needs. Rather than hardcoding one model, users will be able to pick from a tiered list.
-
-**OCR Models**
-
-| Tier | Model | Speed | Accuracy | Best For |
-|---|---|---|---|---|
-| Fast | Tesseract | Very fast | Good | Clean scans, printed text |
-| Balanced | EasyOCR | Medium | Better | Real world photos, mixed languages |
-| Accurate | TrOCR (`microsoft/trocr-large-printed`) | Slow | Excellent | Printed documents |
-| Handwriting | TrOCR (`microsoft/trocr-large-handwritten`) | Slow | Excellent | Handwritten notes |
-| Best | Surya | Medium | State of the art | Full page documents, complex layouts |
-
-**Visual / Object Recognition Models (CLIP variants)**
-
-| Tier | Model | Size | Accuracy | Best For |
-|---|---|---|---|---|
-| Fast | `clip-vit-base-patch32` | 600MB | Good | General use, fast machines |
-| Balanced | `clip-vit-base-patch16` | 600MB | Better | Better detail recognition |
-| Accurate | `siglip-base-patch16-224` | 600MB | Better rejection of non-matches | Document + object search |
-| Best | `clip-vit-large-patch14` | 1.7GB | Best | High accuracy, needs good hardware |
-
-Users will be able to set their preferred models via a settings panel in the UI. The backend will load whichever model is configured on startup.
-
-### Other Planned Features
-
-- **Re-index on file change** — watchdog observer already implemented, needs wiring to the API
-- **Multi-folder support** — index multiple folders and search across all of them
-- **Confidence score display** — show match percentage on each result card
-- **Search history** — remember recent queries
-- **Hindi / regional language OCR** — improve accuracy for Indian documents specifically
-- **Fine-tuned CLIP** — fine-tune on Indian document types (Aadhaar, PAN, passbook) for better classification accuracy
-- **Progressive indexing** — show real-time progress per file during indexing instead of waiting for the whole folder
-- **PyInstaller build** — single executable for non-technical users, no Docker required
-
----
+See [benchmark notes](docs/benchmark.md) for the fixture and measured results.
+This revision targets Linux desktop; macOS, Windows, and Android are not
+release-tested.
