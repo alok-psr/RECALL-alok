@@ -10,12 +10,13 @@ Use a desktop session and your distribution's Python. For Arch with GTK,
 install the native renderer, OCR, and PDF renderer:
 
 ```sh
-sudo pacman -S python-gobject gtk3 webkit2gtk-4.1 tesseract tesseract-data-eng tesseract-data-hin poppler
+sudo pacman -Syu --needed python-gobject gtk3 webkit2gtk-4.1 tesseract tesseract-data-eng tesseract-data-hin poppler
 ```
 
 On Debian-based systems the equivalents include `python3-gi`,
 `gir1.2-gtk-3.0`, `gir1.2-webkit2-4.1`, `tesseract-ocr`,
 `tesseract-ocr-eng`, `tesseract-ocr-hin`, and `poppler-utils`.
+Build the frontend with Node.js 22.12 or newer on a supported LTS line.
 Use a virtual environment with access to the system's GTK bindings:
 
 ```sh
