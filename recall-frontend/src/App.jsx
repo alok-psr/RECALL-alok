@@ -5,8 +5,25 @@ import './workspace.css';
 import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
 
-const API_BASE = 'http://localhost:8000';
+const desktopApi = document.querySelector('meta[name="recall-api-base"]')?.content;
+const API_BASE = desktopApi || 'http://localhost:8000';
 const isMobile = Capacitor.isNativePlatform();
+const textOnly = isMobile || (desktopApi && document.querySelector('meta[name="recall-visual"]')?.content !== 'true');
+
+const readPreference = (key) => {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+};
+const savePreference = (key, value) => {
+  try { window.localStorage.setItem(key, String(value)); } catch { /* Session-only. */ }
+};
+const limitWidth = (value) => Math.min(57, Math.max(34, value));
+const matchLabels = { text: 'Text match', ocr: 'Text match', visual: 'Visual match', both: 'Text + visual' };
+const detailFolder = (path, root) => {
+  const absolute = path?.replaceAll('\\', '/') || '';
+  const cleanRoot = root.replaceAll('\\', '/').replace(/\/$/, '');
+  const relative = absolute.startsWith(cleanRoot + '/') ? absolute.slice(cleanRoot.length + 1) : absolute;
+  return relative.split('/').slice(0, -1).join(' / ');
+};
 
 const modeLabels = { all: 'All matches', text: 'Text', visual: 'Visual' };
 
@@ -31,6 +48,18 @@ function App() {
   const [folderPath, setFolderPath] = useState('');
   const [folderId, setFolderId] = useState(null);
   const [folders, setFolders] = useState([]);
+  const [foldersStatus, setFoldersStatus] = useState('loading');
+  const [foldersRetry, setFoldersRetry] = useState(0);
+  const [pickingFolder, setPickingFolder] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [previewWidth, setPreviewWidth] = useState(() => limitWidth(Number(readPreference('recall.preview-width')) || 44));
+  const [selectMode, setSelectMode] = useState(false);
+  const [marked, setMarked] = useState([]);
+  const [bulkId, setBulkId] = useState('');
+  const [bulkStatus, setBulkStatus] = useState('');
+  const workspaceRef = useRef(null);
+  const openPickerRef = useRef(null);
+  const focusSearchOnReturn = useRef(false);
   const [categories, setCategories] = useState([]);
   const [categoryId, setCategoryId] = useState(null);
   const [categoryError, setCategoryError] = useState('');
@@ -45,7 +74,7 @@ function App() {
   const [screen, setScreen] = useState('library');
   const [history, setHistory] = useState(loadHistory);
   const [historyError, setHistoryError] = useState('');
-  const [layout, setLayout] = useState('list');
+  const [layout, setLayout] = useState(() => readPreference('recall.layout') === 'grid' ? 'grid' : 'list');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const lastRowRef = useRef(null);
   const resultsRef = useRef(null);
@@ -55,7 +84,7 @@ function App() {
   const [indexProgress, setIndexProgress] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchMode, setSearchMode] = useState(isMobile ? 'text' : 'all');
+  const [searchMode, setSearchMode] = useState(textOnly ? 'text' : 'all');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [searchError, setSearchError] = useState('');
@@ -63,6 +92,7 @@ function App() {
   const [pickerError, setPickerError] = useState('');
   const [previewError, setPreviewError] = useState('');
   const requestId = useRef(0);
+  const pickInProgress = useRef(false);
 
   const [selectedResult, setSelectedResult] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
@@ -246,20 +276,45 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    let id;
-    try { id = window.localStorage.getItem('recall.folder'); } catch { /* Session-only. */ }
     fetch(`${API_BASE}/folders`, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : []))
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
       .then((available) => {
+        if (controller.signal.aborted) return;
         setFolders(available);
-        const remembered = available.find((item) => String(item.id) === id);
+        const remembered = available.find((item) => String(item.id) === readPreference('recall.folder')) || available[0];
         if (remembered) {
           setFolderId((current) => current ?? remembered.id);
           setFolderPath((current) => current || remembered.path);
         }
-      }).catch(() => {});
+        setFoldersStatus('ready');
+      }).catch(() => { if (!controller.signal.aborted) setFoldersStatus('error'); });
     return () => controller.abort();
-  }, []);
+  }, [foldersRetry]);
+
+  useEffect(() => {
+    function focusShortcut(event) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (searchInputRef.current) { setSearchFocused(true); searchInputRef.current.focus(); searchInputRef.current.select(); }
+      else if (screen !== 'library') { focusSearchOnReturn.current = true; setScreen('library'); }
+      else openPickerRef.current?.focus();
+    }
+    window.addEventListener('keydown', focusShortcut);
+    return () => window.removeEventListener('keydown', focusShortcut);
+  }, [screen]);
+
+  useEffect(() => {
+    if (focusSearchOnReturn.current && screen === 'library') {
+      focusSearchOnReturn.current = false;
+      (searchInputRef.current || openPickerRef.current)?.focus();
+    }
+  }, [screen, folderId]);
+
+  useEffect(() => { savePreference('recall.layout', layout); }, [layout]);
+  useEffect(() => { savePreference('recall.preview-width', previewWidth); }, [previewWidth]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -331,6 +386,7 @@ function App() {
     finally { setCategoryBusy(false); }
   };
 
+  const progressBatch = isIndexing ? Math.ceil((indexProgress?.processed ?? 0) / 10) : 0;
   useEffect(() => {
     if (!folderId) return;
     const controller = new AbortController();
@@ -347,7 +403,7 @@ function App() {
         if (error.name !== 'AbortError') setLibraryError('Cannot read this folder. Check it is available or choose a different one.');
       });
     return () => controller.abort();
-  }, [folderId, indexStatus, categoryId, libraryRevision]);
+  }, [folderId, indexStatus, categoryId, libraryRevision, progressBatch]);
 
   const loadMore = async () => {
     if (libraryPage?.next_offset == null || pageLoading) return;
@@ -367,7 +423,7 @@ function App() {
   useEffect(() => {
     if (!selectedResult) return;
     const key = (event) => {
-      if (event.key === 'Escape') { setSelectedResult(null); lastRowRef.current?.focus(); }
+      if (event.key === 'Escape' && !event.defaultPrevented) { setSelectedResult(null); lastRowRef.current?.focus(); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -388,7 +444,9 @@ function App() {
 
   // ───── FOLDER PICKER (desktop only) ─────
   const pickFolder = async () => {
-    setPickerError('');
+    if (pickInProgress.current) return;
+    pickInProgress.current = true;
+    setPickingFolder(true); setPickerError('');
     try {
       const res = await fetch(`${API_BASE}/pick_folder`, { method: 'POST' });
       if (!res.ok) throw new Error();
@@ -406,11 +464,15 @@ function App() {
         setSearchQuery(''); setSubmittedQuery(''); setSelectedResult(null);
         setSearchWarning('');
         setSearchError('');
-        setIsSearching(false);
-        await indexFolder(data.folder.id);
+        setIsSearching(false); setScreen('library'); resetSelection();
+        focusSearchOnReturn.current = true;
+        void indexFolder(data.folder.id);
       }
     } catch {
-      setPickerError('Could not open the desktop folder picker. Check that Recall is running.');
+      setPickerError('Could not open the folder picker. Try again.');
+    } finally {
+      pickInProgress.current = false;
+      setPickingFolder(false);
     }
   };
 
@@ -466,6 +528,7 @@ function App() {
     const query = value.trim();
     if (!query || !targetFolder) return;
     const current = ++requestId.current;
+    resetSelection();
     setIsSearching(true); setSearchError(''); setSearchWarning(''); setSearchResults([]);
     setSubmittedQuery(query); setSelectedResult(null);
     try {
@@ -496,10 +559,16 @@ function App() {
       if (entry.categoryId > 0 && !categories.some((item) => item.id === entry.categoryId)) {
         setHistoryError('That category no longer exists. Search from All files instead.'); return;
       }
+      if (target.id !== folderId) {
+        savePreference('recall.folder', target.id);
+        setIndexStatus(''); setIndexProgress(null);
+      }
       if (target.id !== folderId || entry.categoryId !== categoryId) setLibraryPage(null);
+      setSearchFocused(false);
       setFolderId(target.id); setFolderPath(target.path); setCategoryId(entry.categoryId); setScreen('library');
-      setSearchQuery(entry.query); setSearchMode(entry.mode);
-      await performSearch(null, entry.mode, entry.query, target.id, entry.categoryId);
+      const mode = textOnly ? 'text' : entry.mode;
+      setSearchQuery(entry.query); setSearchMode(mode);
+      await performSearch(null, mode, entry.query, target.id, entry.categoryId);
     } catch {
       setHistoryError('That search folder is unavailable. Choose a folder to start a new search.');
     }
@@ -519,6 +588,7 @@ function App() {
 
   const clearSearch = () => {
     requestId.current += 1;
+    resetSelection();
     setSearchQuery(''); setSubmittedQuery(''); setSearchResults([]); setSearchError('');
     setSearchWarning(''); setSelectedResult(null); setIsSearching(false);
     searchInputRef.current?.focus();
@@ -528,7 +598,45 @@ function App() {
     setSelectedResult(null); lastRowRef.current?.focus();
   };
 
+  const resetSelection = () => { setSelectMode(false); setMarked([]); setBulkStatus(''); };
+  const toggleMarked = (id) => {
+    if (categoryBusy) return;
+    setMarked((items) => items.includes(id) ? items.filter((item) => item !== id) : [...items, id]);
+  };
+  const bulkAssign = async (event) => {
+    event.preventDefault();
+    if (!marked.length || categoryBusy) return;
+    const id = bulkId ? Number(bulkId) : null;
+    setCategoryBusy(true); setBulkStatus('');
+    const done = [];
+    try {
+      for (let i = 0; i < marked.length; i += 6) {
+        const results = await Promise.allSettled(marked.slice(i, i + 6).map(async (fileId) => {
+          await categoryRequest(`/file/${fileId}/category`, 'POST', { category_id: id });
+          return fileId;
+        }));
+        for (const result of results) if (result.status === 'fulfilled') done.push(result.value);
+      }
+      const changed = new Set(done);
+      const inScope = categoryId == null || (categoryId === 0 ? id == null : categoryId === id);
+      setSearchResults((rows) => rows.flatMap((row) => !changed.has(row.id) ? [row] : inScope ? [{ ...row, categoryId: id }] : []));
+      setLibraryRevision((revision) => revision + 1);
+      setMarked((items) => items.filter((fileId) => !changed.has(fileId)));
+      setBulkStatus(done.length === marked.length ? `Updated ${done.length} ${done.length === 1 ? 'file' : 'files'}.`
+        : `Updated ${done.length} of ${marked.length} files. Retry the remaining selection.`);
+    } finally { setCategoryBusy(false); }
+  };
+  const setWidthFromPointer = (event) => {
+    const rect = workspaceRef.current?.getBoundingClientRect();
+    if (rect?.width) {
+      const { paddingLeft, paddingRight } = getComputedStyle(workspaceRef.current);
+      const end = Number.parseFloat(paddingRight);
+      const width = rect.width - end - Number.parseFloat(paddingLeft);
+      setPreviewWidth(limitWidth((rect.right - end - event.clientX - 8) / width * 100));
+    }
+  };
   const chooseResult = (result, event) => {
+    if (selectMode) { toggleMarked(result.id); return; }
     lastRowRef.current = event.currentTarget;
     setPreviewError('');
     setSelectedResult(result);
@@ -542,7 +650,7 @@ function App() {
     if (index < 0) searchInputRef.current?.focus();
     else if (rows?.[index]) {
       rows[index].focus();
-      if (selectedResult) rows[index].click();
+      if (selectedResult && !selectMode) rows[index].click();
     }
   };
 
@@ -552,6 +660,7 @@ function App() {
   const folderName = folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath;
   const categoryLabel = categoryId === 0 ? 'Uncategorized' : categories.find((item) => item.id === categoryId)?.name || 'All files';
   const chooseCategory = (id) => {
+    resetSelection();
     setScreen('library');
     if (id !== categoryId) setLibraryPage(null);
     setCategoryId(id); setSelectedResult(null); setLibraryError('');
@@ -559,6 +668,10 @@ function App() {
     else clearSearch();
   };
   const activeResults = submittedQuery ? searchResults : (libraryPage?.results || []).map(normalizeFile);
+  const scopeLabel = [folderName, categoryId == null ? '' : categoryLabel].filter(Boolean).join(' / ');
+  const recentInScope = history.filter((entry) => entry.folderId === folderId).slice(0,4);
+  const recentVisible = searchFocused && !searchQuery && recentInScope.length > 0;
+  const chooseLayout = (view) => setLayout(view);
   const switchFolder = (event) => {
     const folder = folders.find((item) => String(item.id) === event.target.value);
     if (!folder) return;
@@ -589,7 +702,7 @@ function App() {
         <header className="recall-top">
           <div className="recall-folder-title">
             <FolderOpen size={17}/>{folders.length > 1 && folderId ? (
-              <select aria-label="Indexed folder" className="recall-select" value={folderId} onChange={switchFolder} disabled={isIndexing}>
+              <select aria-label="Indexed folder" className="recall-select" value={folderId} onChange={switchFolder} disabled={isIndexing || categoryBusy}>
                 {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
               </select>
             ) : <span title={folderPath}>{folderName || 'No folder selected'}</span>}
@@ -599,7 +712,7 @@ function App() {
             {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
             {isMobile
               ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
-              : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing}><FolderPlus size={15}/> Change folder</button>}
+              : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing || pickingFolder || categoryBusy}><FolderPlus size={15}/> Add folder</button>}
           </div>
         </header>
 
@@ -648,15 +761,25 @@ function App() {
             </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
           </section>
         ) : !folderId ? (
-          <section className="recall-empty intro">
+          <section className="recall-empty intro recall-welcome">
             <div className="recall-empty-icon"><FolderOpen size={28}/></div>
+            <span className="recall-label">Your local library</span>
             <h1>Find what you remember.</h1>
-            <p>Search inside your PDFs, scans, and photos. Your library is indexed locally.</p>
-            {!isMobile && <button type="button" className="recall-button primary" onClick={pickFolder}><FolderPlus size={17}/> Choose a folder to index</button>}
+            <p>Search inside your PDFs, scans, and photos, even if you don’t remember their filenames.</p>
+            {foldersStatus === 'loading' ? <p role="status">Opening your library…</p>
+              : foldersStatus === 'error' ? <><p role="alert">Couldn’t connect to Recall’s local library.</p>
+                <button className="recall-button" onClick={() => { setFoldersStatus('loading'); setFoldersRetry((current) => current + 1); }}>Try again</button></>
+              : !isMobile && <button ref={openPickerRef} type="button" className="recall-button primary" disabled={pickingFolder} onClick={pickFolder}>
+                <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'}
+              </button>}
+            <small><LockKeyhole size={13}/> Only the folder you choose is indexed. Files stay on this device.</small>
           </section>
         ) : (
           <>
             <section className="recall-search-section" aria-label="Search library">
+              <div className="recall-search-anchor" onFocus={() => setSearchFocused(true)}
+                onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false); }}
+                onKeyDown={(event) => { if (event.key === 'Escape' && recentVisible) { event.preventDefault(); setSearchFocused(false); searchInputRef.current?.focus(); } }}>
               <form className="recall-search" onSubmit={performSearch}>
                 <Search size={19}/>
                 <input type="search" ref={searchInputRef} aria-label="Search indexed files" maxLength={180} value={searchQuery}
@@ -665,14 +788,22 @@ function App() {
                     if (event.key === 'ArrowDown') {
                       event.preventDefault(); resultsRef.current?.querySelector('[data-result]')?.focus();
                     }
-                  }} placeholder="Search by filename, words inside, or what’s pictured"/>
+                  }} placeholder={textOnly ? 'Search by filename or words inside' : 'Search by filename, words inside, or what’s pictured'}/>
+                {!searchQuery && !isMobile && <kbd className="recall-search-shortcut" title="Focus search">Ctrl / ⌘ K</kbd>}
                 {searchQuery && <button type="button" className="recall-icon-button" title="Clear search" aria-label="Clear search" onClick={clearSearch}><X size={16}/></button>}
-                <button type="button" className={`recall-icon-button ${isListening ? 'on' : ''}`} title="Voice input" aria-label="Voice input" aria-pressed={isListening} onClick={handleMicClick} disabled={isTranscribing}><Mic size={16}/></button>
+                {!desktopApi && <button type="button" className={`recall-icon-button ${isListening ? 'on' : ''}`} title="Voice input" aria-label="Voice input" aria-pressed={isListening} onClick={handleMicClick} disabled={isTranscribing}><Mic size={16}/></button>}
                 <button type="submit" className="recall-button primary" disabled={!searchQuery.trim()}>Search <kbd>↵</kbd></button>
               </form>
+              {recentVisible && <div className="recall-quick-history" aria-label="Recent searches">
+                <span className="recall-label">Recent in this folder</span>
+                {recentInScope.map((entry) => <button type="button" key={JSON.stringify([entry.query, entry.mode, entry.categoryId])}
+                  className="recall-history-link" onClick={() => runFromHistory(entry)}><History size={15}/><span>{entry.query}</span></button>)}
+              </div>}
+              </div>
               <div className="recall-search-meta">
+                <span className="recall-scope" title={folderPath}><FolderOpen size={14}/> <span>In <strong>{scopeLabel}</strong></span></span>
                 <div className="recall-segmented" aria-label="Search mode">
-                  {(isMobile ? ['text'] : ['all','text','visual']).map((mode) =>
+                  {(textOnly ? ['text'] : ['all','text','visual']).map((mode) =>
                     <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => {
                       setSearchMode(mode);
                       if (submittedQuery && searchQuery.trim()) performSearch(null, mode);
@@ -684,21 +815,31 @@ function App() {
               {(isListening || isTranscribing) && <p className="recall-muted" role="status">{isTranscribing ? 'Transcribing…' : 'Listening…'}</p>}
             </section>
 
-            {(indexProgress || indexStatus === 'error') && <div className={`recall-banner ${indexStatus === 'error' ? '' : 'info'}`} role="status">
-              {indexStatus === 'error' ? 'Indexing failed. Check the folder and try again.' : `${indexProgress.processed ?? 0}/${indexProgress.total ?? 0} files checked${indexProgress.failed ? ` · ${indexProgress.failed} skipped` : ''}${indexProgress.visual_unavailable ? ' · Visual index unavailable' : ''}`}
-            </div>}
-
-            <div className={`recall-content ${selectedResult ? 'with-preview' : ''}`}>
+            <div ref={workspaceRef} style={{ '--preview-width': `${previewWidth}%` }} className={`recall-content ${selectedResult ? 'with-preview' : ''}`}>
               <section className="recall-results" aria-label="Files">
                 <header className="recall-results-header">
                   <div><h1>{submittedQuery ? (categoryId == null ? 'Search results' : `Search in ${categoryLabel}`) : categoryLabel}</h1>
                     <p>{submittedQuery ? (isSearching ? 'Searching…' : `${activeResults.length} ${activeResults.length === 1 ? 'match' : 'matches'}`) : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'}` : folderName}</p>
                   </div>
+                  <div className="recall-result-controls">
+                  <button type="button" className="recall-button" aria-pressed={selectMode} disabled={categoryBusy || (!selectMode && !activeResults.length)}
+                    onClick={() => { if (selectMode) resetSelection(); else { setSelectMode(true); setBulkId(''); setSelectedResult(null); } }}>{selectMode ? 'Done selecting' : 'Select files'}</button>
                   <div className="recall-segmented icon-segmented" aria-label="Result layout">
-                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={17}/></button>
-                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={16}/></button>
+                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><List size={17}/></button>
+                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><LayoutGrid size={16}/></button>
+                  </div>
                   </div>
                 </header>
+                {selectMode && <form className="recall-bulk" onSubmit={bulkAssign}>
+                  <strong>{marked.length} selected</strong>
+                  <select className="recall-select" aria-label="Category for selected files" value={bulkId} disabled={categoryBusy}
+                    onChange={(event) => setBulkId(event.target.value)}>
+                    <option value="">Uncategorized</option>
+                    {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                  <button className="recall-button primary" disabled={!marked.length || categoryBusy}>{categoryBusy ? 'Applying…' : 'Apply category'}</button>
+                  {bulkStatus && <small role="status">{bulkStatus}</small>}
+                </form>}
                 {libraryError && !submittedQuery && <p className="recall-banner" role="alert">{libraryError}</p>}
                 {searchError ? <div className="recall-empty compact" role="alert"><h2>Search couldn’t finish</h2><p>{searchError}</p><button className="recall-button" onClick={performSearch}>Try again</button></div>
                   : isSearching || (!submittedQuery && !libraryPage && !libraryError) ? <div className="recall-empty compact" role="status">{isSearching ? 'Searching your library…' : 'Loading your files…'}</div>
@@ -706,8 +847,13 @@ function App() {
                     <div ref={resultsRef} className={`recall-file-list ${layout === 'grid' ? 'grid-mode' : ''}`}>
                       {activeResults.map((result,i) => (
                         <button type="button" key={result.id} data-result tabIndex={0}
-                          aria-pressed={selectedResult?.id === result.id} className="recall-file-row"
-                          onKeyDown={(event) => moveSelection(event,i)} onClick={(event) => chooseResult(result,event)}>
+                          aria-pressed={selectMode ? marked.includes(result.id) : selectedResult?.id === result.id} className="recall-file-row"
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !isMobile && !selectMode) {
+                              event.preventDefault(); chooseResult(result,event); void openResult(result);
+                            } else moveSelection(event,i);
+                          }} onDoubleClick={() => { if (!isMobile && !selectMode) void openResult(result); }}
+                          onClick={(event) => chooseResult(result,event)}>
                           <div className="recall-thumbnail">
                             {layout === 'grid' && isImage(result.filename)
                               ? <img loading="lazy" alt="" src={`${API_BASE}/file/${result.id}`}/>
@@ -715,21 +861,32 @@ function App() {
                           </div>
                           <div className="recall-file-copy">
                             <span className="recall-file-name" title={result.filename}>{result.filename}</span>
+                            <span className="recall-file-location">{[detailFolder(result.path, folderPath) || folderName, categories.find((item) => item.id === result.categoryId)?.name].filter(Boolean).join(' · ')}</span>
                             {result.excerpt && <span className="recall-excerpt"><Highlight value={result.excerpt} query={submittedQuery}/></span>}
                           </div>
-                          {(result.matchType || result.categoryId != null) && <span className="recall-file-kind">{result.matchType || categories.find((item) => item.id === result.categoryId)?.name}</span>}
+                          {selectMode ? <span className="recall-file-check" aria-hidden="true">{marked.includes(result.id) ? '✓' : ''}</span>
+                            : result.matchType && <span className="recall-file-kind">{matchLabels[result.matchType.toLowerCase()] || result.matchType}</span>}
                         </button>
                       ))}
                     </div>
                   ) : <div className="recall-empty compact">
                     <div className="recall-empty-icon"><Search size={23}/></div>
-                    <h2>{submittedQuery ? 'No matches' : categoryId == null ? 'No indexed files yet' : 'No files in this category'}</h2>
-                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : categoryId == null ? 'Index this folder to browse and search its supported files.' : 'Find a file in All files and assign a category in its preview.'}</p>
+                    <h2>{submittedQuery ? 'No matches' : categoryId == null ? (isIndexing ? 'Getting your files ready' : 'No indexed files yet') : 'No files in this category'}</h2>
+                    <p>{submittedQuery ? 'Try fewer words, switch search mode, or re-index after adding files.' : categoryId == null ? (isIndexing ? 'You can search as files become ready.' : 'Choose a folder with PDFs or images, or re-index this folder.') : 'Find a file in All files and assign a category in its preview.'}</p>
                   </div>}
                 {!submittedQuery && libraryPage?.next_offset != null && <div className="recall-pagination">
                   <button type="button" className="recall-button" disabled={pageLoading} onClick={loadMore}>{pageLoading ? 'Loading…' : 'Load more files'}</button>
                 </div>}
               </section>
+              {selectedResult && <div className="recall-preview-grip" tabIndex={0} role="separator" aria-label="Resize file preview"
+                aria-orientation="vertical" aria-valuemin={34} aria-valuemax={57} aria-valuenow={Math.round(previewWidth)}
+                onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); setWidthFromPointer(event); }}
+                onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setWidthFromPointer(event); }}
+                onKeyDown={(event) => {
+                  const widths = { ArrowLeft: previewWidth + 2, ArrowRight: previewWidth - 2, Home: 34, End: 57 };
+                  if (!(event.key in widths)) return;
+                  event.preventDefault(); setPreviewWidth(limitWidth(widths[event.key]));
+                }}/>}
               {selectedResult && <aside className="recall-preview" aria-label="File preview">
                 <div className="recall-preview-top">
                   <div><span className="recall-label">Preview</span><h2>{selectedResult.filename}</h2></div>
@@ -737,7 +894,10 @@ function App() {
                 </div>
                 <div className="recall-preview-body">
                   {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onError={() => setPreviewError('Image preview is unavailable.')}/>
-                    : ext(selectedResult.filename) === 'pdf' ? <iframe title={selectedResult.filename} src={`${API_BASE}/file/${selectedResult.id}`}/>
+                    : ext(selectedResult.filename) === 'pdf' ? (desktopApi
+                      ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
+                        <figcaption>Page 1 · Open the file to view all pages</figcaption></figure>
+                      : <iframe title={selectedResult.filename} src={`${API_BASE}/file/${selectedResult.id}`}/>)
                     : <p className="recall-muted">Preview unavailable for this file type.</p>}
                 </div>
                 {previewError && <p role="alert" className="recall-banner">{previewError}</p>}
@@ -764,6 +924,15 @@ function App() {
                 </div>
               </aside>}
             </div>
+            <footer className="recall-status" aria-label="Library status">
+              <span role="status">{indexStatus === 'error' ? 'Indexing failed. Check that the folder is available.' : isIndexing
+                ? (indexProgress?.total > 0 ? `Indexing · ${indexProgress.processed ?? 0} of ${indexProgress.total} checked` : 'Preparing to index…')
+                : indexStatus === 'done' ? `Index up to date${indexProgress?.failed ? ` · ${indexProgress.failed} skipped` : ''}`
+                : libraryPage ? `${libraryPage.total} ${libraryPage.total === 1 ? 'file' : 'files'} in this view` : 'Local library'}</span>
+              {isIndexing && indexProgress?.total > 0 && <progress aria-label="Files indexed" value={indexProgress.processed ?? 0} max={indexProgress.total}/>}
+              {indexStatus === 'error' && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()}>Retry indexing</button>}
+              <small><LockKeyhole size={12}/> On this device</small>
+            </footer>
           </>
         )}
       </main>

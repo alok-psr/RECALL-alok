@@ -42,7 +42,8 @@ app.add_middleware(CORSMiddleware, allow_origins=FRONTEND_ORIGINS,
 @app.middleware("http")
 async def reject_untrusted_browser_origins(request: Request, call_next):
     origin = request.headers.get("origin")
-    if origin is not None and origin not in FRONTEND_ORIGINS:
+    allowed = getattr(request.app.state, "desktop_origin", None)
+    if origin is not None and origin not in ((allowed,) if allowed else FRONTEND_ORIGINS):
         return JSONResponse({"detail": "Browser origin not allowed."}, status_code=403)
     return await call_next(request)
 
@@ -90,9 +91,10 @@ def choose_folder():
 
 
 @app.post("/pick_folder")
-def pick_folder():
+def pick_folder(request: Request):
     try:
-        selected = choose_folder()
+        picker = getattr(request.app.state, "desktop_picker", choose_folder)
+        selected = picker()
         if not selected:
             return {"folder": None}
         root = Path(selected).resolve(strict=True)
@@ -145,9 +147,12 @@ def update_index_job(job_id, **fields):
 def run_index_job(job_id, root):
     update_index_job(job_id, status="running")
     try:
-        report = process_folder_ocr(str(root), visual=True,
+        report = process_folder_ocr(str(root), visual=getattr(app.state, "visual_enabled", True),
+                                    should_stop=getattr(app.state, "desktop_should_stop", None),
                                     progress=lambda data: update_index_job(job_id, **data))
         update_index_job(job_id, status="done", **report)
+    except InterruptedError:
+        update_index_job(job_id, status="error", detail="Indexing stopped because Recall closed.")
     except Exception:
         logger.exception("Indexing failed")
         update_index_job(job_id, status="error", detail="Could not index this folder.")
@@ -197,7 +202,12 @@ def search(q: str, folder_id: int, mode: Literal["all", "text", "visual"] = "all
     root = approved_root(folder_id)
     if not q.strip() or len(q) > 180:
         raise HTTPException(422, "Enter a search between 1 and 180 characters.")
-    rows, visual_unavailable = ranked_search(q, root, mode, category_id=category_id)
+    visual_enabled = getattr(app.state, "visual_enabled", True)
+    if mode == "visual" and not visual_enabled:
+        return {"results": [], "visual_unavailable": True}
+    effective_mode = mode if visual_enabled else "text"
+    rows, visual_unavailable = ranked_search(q, root, effective_mode, category_id=category_id)
+    visual_unavailable = visual_unavailable or (not visual_enabled and mode != "text")
     return {"results": scoped_results(rows, root)[:50], "visual_unavailable": visual_unavailable}
 
 
@@ -293,6 +303,28 @@ def resolve_indexed_file(file_id):
 @app.get("/file/{file_id}")
 def serve_file(file_id: int):
     return FileResponse(resolve_indexed_file(file_id), headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/file/{file_id}/preview-page")
+def preview_pdf_page(file_id: int):
+    from pdf2image import convert_from_path
+
+    path = resolve_indexed_file(file_id)
+    if path.suffix.lower() != ".pdf":
+        raise HTTPException(415, "Page preview is only available for PDFs.")
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            [image] = convert_from_path(
+                path, first_page=1, last_page=1, size=1200, fmt="png",
+                output_folder=directory, paths_only=True, timeout=15,
+            )
+            data = Path(image).read_bytes()
+    except Exception:
+        logger.exception("PDF preview could not be rendered")
+        raise HTTPException(503, "PDF preview is unavailable. Open the original instead.") from None
+    return Response(data, media_type="image/png", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @app.post("/file/{file_id}/open")

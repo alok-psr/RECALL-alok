@@ -4,7 +4,13 @@ A local desktop search tool for PDFs, scans, screenshots, and photos. Choose a
 folder, index it, then search with **All**, **Text**, or **Visual**. Use the
 excerpt or thumbnail to spot a match, preview it, or open it on your computer.
 
-## Linux quick start
+## Desktop app
+
+See [the desktop setup guide](docs/desktop.md) to launch Recall in a
+pywebview window. The app starts its own local service and opens a native
+folder picker. This build runs from source; installers are not included.
+
+## Browser development quick start (Linux)
 
 Prerequisites: Python 3.12, Node.js 22+, SQLite with FTS5, Tesseract, Poppler,
 and Tk for the folder picker. Install English Tesseract data; Hindi data is
@@ -23,8 +29,8 @@ npm --prefix recall-frontend ci
 bash start.sh
 ```
 
-Open http://127.0.0.1:5173. Choose your folder, click **Index folder**, then open
-search. The loopback-only API is at http://127.0.0.1:8000. Do not expose it to
+Open http://127.0.0.1:5173 and choose a folder to start indexing.
+The loopback-only API is at http://127.0.0.1:8000. Do not expose it to
 the internet or use it as the backend for a public demo.
 
 ### Optional visual search (Linux CPU)

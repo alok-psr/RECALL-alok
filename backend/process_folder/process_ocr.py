@@ -33,13 +33,18 @@ def process_file_ocr(file_path):
     return None
 
 
-def process_folder_ocr(folder_path, *, progress=None, visual=False):
+def process_folder_ocr(folder_path, *, progress=None, visual=False, should_stop=None):
+    def check_stop():
+        if should_stop and should_stop():
+            raise InterruptedError("Indexing interrupted by desktop shutdown")
+
     root = Path(folder_path).resolve(strict=True)
     existing = {r["file_path"]: r for r in get_all_files()
                 if Path(r["file_path"]).is_relative_to(root)}
     files = []
     scan_errors = []
     for directory, _, names in os.walk(root, followlinks=False, onerror=scan_errors.append):
+        check_stop()
         for name in sorted(names):
             path = Path(directory) / name
             if path.suffix.lower() in SUPPORTED_EXTENSIONS | PDF_EXTENSIONS and not path.is_symlink():
@@ -50,6 +55,7 @@ def process_folder_ocr(folder_path, *, progress=None, visual=False):
     if progress:
         progress(report)
     for path in files:
+        check_stop()
         old = existing.get(str(path))
         try:
             st = path.stat()
@@ -78,6 +84,7 @@ def process_folder_ocr(folder_path, *, progress=None, visual=False):
                 progress(report)
     if not scan_errors:
         for stale in existing.keys() - seen:
+            check_stop()
             delete_file(stale)
             report["removed"] += 1
     if progress:
