@@ -28,7 +28,9 @@ for module in db models process_folder; do
 done
 cp packaging/flatpak/"$app_id".json "$stage/"
 cp packaging/flatpak/{recall,"$app_id".desktop,"$app_id".metainfo.xml,"$app_id".svg} "$stage/inputs/"
-python3 -m pip download --dest "$stage/inputs/wheels" --only-binary=:all: --implementation cp \
+# pywebview's pure-Python proxy-tools dependency is published as a source archive.
+python3 -m pip wheel --no-deps --wheel-dir "$stage/inputs/wheels" proxy-tools==0.1.0
+python3 -m pip download --find-links="$stage/inputs/wheels" --dest "$stage/inputs/wheels" --only-binary=:all: --implementation cp \
   --python-version "$python_version" --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 \
   --platform manylinux_2_17_x86_64 --platform manylinux_2_34_x86_64 \
   -r "$stage/inputs/backend/requirements-desktop.txt"
