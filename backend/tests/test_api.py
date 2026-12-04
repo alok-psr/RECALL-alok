@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import time
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -55,7 +56,14 @@ class ApiTests(unittest.TestCase):
     def test_index_failure_is_http_error(self):
         with patch.object(main, "process_folder_ocr", side_effect=OSError("test failure")):
             response = self.client.post("/index_files", json={"folder_id": self.folder_id})
-        self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.status_code, 202)
+            job = response.json()
+            for _ in range(30):
+                job = self.client.get(f"/index_jobs/{job['id']}").json()
+                if job["status"] == "error":
+                    break
+                time.sleep(0.01)
+        self.assertEqual(job["status"], "error")
 
     def test_untrusted_origin_cannot_open_picker(self):
         with patch.object(main, "choose_folder") as picker:

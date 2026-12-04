@@ -30,6 +30,7 @@ function App() {
 
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexStatus, setIndexStatus] = useState('');
+  const [indexProgress, setIndexProgress] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMode, setSearchMode] = useState('text');
@@ -239,6 +240,17 @@ function App() {
         body: JSON.stringify({ folder_id: folderId }),
       });
       if (!res.ok) throw new Error();
+      const submitted = await res.json();
+      setIndexProgress(null);
+      while (true) {
+        const status = await fetch(`${API_BASE}/index_jobs/${submitted.id}`);
+        if (!status.ok) throw new Error();
+        const job = await status.json();
+        setIndexProgress(job);
+        if (job.status === 'error') throw new Error();
+        if (job.status === 'done') break;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
       setIndexStatus('done');
     } catch { setIndexStatus('error'); }
     finally { setIsIndexing(false); }
@@ -444,6 +456,13 @@ function App() {
                     Go to search →
                   </button>
                 </div>
+                {indexProgress && indexStatus !== 'error' && (
+                  <p role="status" className="text-sm text-[#9ca3af]">
+                    {indexProgress.processed ?? 0}/{indexProgress.total ?? 0} checked
+                    {indexProgress.failed ? ` · ${indexProgress.failed} skipped` : ''}
+                    {indexProgress.visual_unavailable ? ' · Visual indexing unavailable; text search still works.' : ''}
+                  </p>
+                )}
                 {indexStatus === 'error' && (
                   <p className="flex items-center gap-2 text-sm text-red-400">
                     <ServerCrash className="h-4 w-4 shrink-0" /> Indexing failed. Check backend logs.

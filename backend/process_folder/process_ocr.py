@@ -1,67 +1,85 @@
 import os
-from models.OCR import extract_text
-from db.db_utils import save_file, get_all_files_path, update_file
-from pdf2image import convert_from_path
+from pathlib import Path
 import tempfile
 
-SUPPORTED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.tiff', '.bmp']
-PDF_EXTENSIONS = ['.pdf']
+from pdf2image import convert_from_path
+from pypdf import PdfReader
+
+from db.db_utils import get_all_files, record_index, delete_file
+from models.OCR import extract_text
+
+SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tiff", ".bmp"}
+PDF_EXTENSIONS = {".pdf"}
+CACHE_VERSION = "clip-vit-base-patch32/v1"
+
 
 def process_file_ocr(file_path):
-    ext = os.path.splitext(file_path)[1].lower()
-    
+    ext = Path(file_path).suffix.lower()
     if ext in PDF_EXTENSIONS:
-        # convert each PDF page to image(temp file) and extract text then delete it(temp file)
-        images = convert_from_path(file_path)
-        full_text = ""
-        for i, image in enumerate(images):
-            with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as tmp:
-                image.save(tmp.name)
-                text = extract_text(tmp.name)
-                full_text += f" {text}"
-                os.unlink(tmp.name) 
-        return full_text.lower()
-    
-    elif ext in SUPPORTED_EXTENSIONS:
-        return extract_text(file_path).lower()
-    else:
-        return None  # unsupported file type
+        texts = []
+        for number, page in enumerate(PdfReader(file_path).pages, 1):
+            text = page.extract_text() or ""
+            if not text.strip():
+                with tempfile.TemporaryDirectory() as tmp:
+                    [image_path] = convert_from_path(
+                        file_path, first_page=number, last_page=number,
+                        output_folder=tmp, fmt="png", paths_only=True,
+                    )
+                    text = extract_text(image_path)
+            texts.append(text)
+        return "\n".join(texts)
+    if ext in SUPPORTED_EXTENSIONS:
+        return extract_text(file_path)
+    return None
 
-def process_folder_ocr(folder_path):
-    results = []
-    existing_path_res = get_all_files_path()
-    existing_path = [ele['file_path'] for ele in existing_path_res]
 
-    for filename in os.listdir(folder_path):
-        file_path = os.path.join(folder_path, filename)
-        ext = os.path.splitext(filename)[1].lower()
-
-        if ext not in SUPPORTED_EXTENSIONS + PDF_EXTENSIONS:
-            print(f"Skipping unsupported file: {filename}")
-            continue
-
-        print(f"Processing {filename}...")
-        ocr_text = process_file_ocr(file_path)
-
-        if ocr_text is None:
-            continue
-
-        if file_path in existing_path:
-            try:
-                update_file(file_path, ocr_text)
-                results.append({"file_path": file_path, "ocr_text": ocr_text})
-                print("update success")
-            except:
-                print("update err")
-            continue
-
+def process_folder_ocr(folder_path, *, progress=None, visual=False):
+    root = Path(folder_path).resolve(strict=True)
+    existing = {r["file_path"]: r for r in get_all_files()
+                if Path(r["file_path"]).is_relative_to(root)}
+    files = []
+    scan_errors = []
+    for directory, _, names in os.walk(root, followlinks=False, onerror=scan_errors.append):
+        for name in sorted(names):
+            path = Path(directory) / name
+            if path.suffix.lower() in SUPPORTED_EXTENSIONS | PDF_EXTENSIONS and not path.is_symlink():
+                files.append(path)
+    report = dict(total=len(files), processed=0, indexed=0, unchanged=0,
+                  failed=len(scan_errors), removed=0, visual_unavailable=False)
+    seen = {str(path) for path in files}
+    if progress:
+        progress(report)
+    for path in files:
+        old = existing.get(str(path))
         try:
-            save_file(file_path, ocr_text)
-            results.append({"file_path": file_path, "ocr_text": ocr_text})
-            print("save file success")
-        except:
-            print("save file err")
-
-        print(f"Done {filename}")
-
-    return results
+            st = path.stat()
+            same = old and old["size"] == st.st_size and old["mtime_ns"] == st.st_mtime_ns
+            should_embed = visual and path.suffix.lower() in SUPPORTED_EXTENSIONS
+            if same and (not should_embed or old["embedding_model"] == CACHE_VERSION):
+                report["unchanged"] += 1
+                continue
+            text = old["ocr_text"] if same else process_file_ocr(str(path))
+            embedding = None
+            model = None
+            if should_embed and not report["visual_unavailable"]:
+                try:
+                    from models.CLIP import image_embedding
+                    embedding = image_embedding(path)
+                    model = CACHE_VERSION
+                except Exception:
+                    report["visual_unavailable"] = True
+            record_index(str(path), text or "", st.st_size, st.st_mtime_ns, embedding, model)
+            report["indexed"] += 1
+        except Exception:
+            report["failed"] += 1
+        finally:
+            report["processed"] += 1
+            if progress:
+                progress(report)
+    if not scan_errors:
+        for stale in existing.keys() - seen:
+            delete_file(stale)
+            report["removed"] += 1
+    if progress:
+        progress(report)
+    return report

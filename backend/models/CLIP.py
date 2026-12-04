@@ -1,29 +1,32 @@
+from functools import lru_cache
+
 from PIL import Image
-from transformers import CLIPProcessor, CLIPModel
 
-# load model once
-model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
-processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+MODEL_ID = "openai/clip-vit-base-patch32"
 
-def recognize_objects(image_path,query):
-    image = Image.open(image_path)
 
-    # these are the labels you're comparing against
-    labels = [f"photo of {query}",f"photo of something else "]
+@lru_cache(maxsize=1)
+def load_model():
+    from transformers import CLIPModel, CLIPProcessor
+    return CLIPModel.from_pretrained(MODEL_ID).eval(), CLIPProcessor.from_pretrained(MODEL_ID)
 
-    inputs = processor(
-        text=labels,
-        images=image,
-        return_tensors="pt",
-        padding=True
-    )
 
-    outputs = model(**inputs)
-    
-    # this gives you a probability score for each label
-    probs = outputs.logits_per_image.softmax(dim=1)
-    query_score = probs[0][0].item()
-    print(f"{image_path} -> {query_score}") 
-    # pair each label with its score
-    results = dict(zip(labels, probs[0].tolist()))
-    return results
+def normalized(features):
+    vector = features if hasattr(features, "norm") else features.pooler_output
+    return (vector / vector.norm(dim=-1, keepdim=True).clamp_min(1e-12))[0].tolist()
+
+
+def image_embedding(image_path):
+    import torch
+    model, processor = load_model()
+    with Image.open(image_path) as image, torch.inference_mode():
+        data = processor(images=image.convert("RGB"), return_tensors="pt")
+        return normalized(model.get_image_features(pixel_values=data["pixel_values"]))
+
+
+def text_embedding(query):
+    import torch
+    model, processor = load_model()
+    with torch.inference_mode():
+        data = processor(text=[f"a photo of {query}"], return_tensors="pt", truncation=True)
+        return normalized(model.get_text_features(**data))

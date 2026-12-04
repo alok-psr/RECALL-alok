@@ -8,6 +8,8 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from uuid import uuid4
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 import platform
 import subprocess
 import tempfile
@@ -43,6 +45,9 @@ async def reject_untrusted_browser_origins(request: Request, call_next):
 
 
 UPLOAD_FOLDER = Path("uploads")
+index_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recall-index")
+index_jobs = {}
+index_lock = Lock()
 SUPPORTED = {".jpg", ".jpeg", ".png", ".webp", ".tiff", ".bmp", ".pdf"}
 _whisper_model = None
 
@@ -129,15 +134,47 @@ class IndexBody(BaseModel):
     folder_id: int
 
 
-@app.post("/index_files")
-def index_files(body: IndexBody):
-    root = approved_root(body.folder_id)
+def update_index_job(job_id, **fields):
+    with index_lock:
+        index_jobs[job_id].update(fields)
+
+
+def run_index_job(job_id, root):
+    update_index_job(job_id, status="running")
     try:
-        rows = process_folder_ocr(str(root))
-        return {"indexed": len(rows)}
+        report = process_folder_ocr(str(root), visual=True,
+                                    progress=lambda data: update_index_job(job_id, **data))
+        update_index_job(job_id, status="done", **report)
     except Exception:
         logger.exception("Indexing failed")
-        raise HTTPException(500, "Could not index this folder.") from None
+        update_index_job(job_id, status="error", detail="Could not index this folder.")
+
+
+@app.post("/index_files", status_code=202)
+def index_files(body: IndexBody):
+    root = approved_root(body.folder_id)
+    with index_lock:
+        for job in index_jobs.values():
+            if job["folder_id"] == body.folder_id and job["status"] in ("queued", "running"):
+                return dict(job)
+        if len(index_jobs) >= 50:
+            for old_id, old in list(index_jobs.items()):
+                if old["status"] in ("done", "error"):
+                    del index_jobs[old_id]
+                    break
+        job_id = uuid4().hex
+        job = {"id": job_id, "folder_id": body.folder_id, "status": "queued"}
+        index_jobs[job_id] = job
+    index_pool.submit(run_index_job, job_id, root)
+    return dict(job)
+
+
+@app.get("/index_jobs/{job_id}")
+def index_status(job_id: str):
+    with index_lock:
+        if job_id not in index_jobs:
+            raise HTTPException(404, "Index job not found.")
+        return dict(index_jobs[job_id])
 
 
 def scoped_results(rows, root):
@@ -205,7 +242,7 @@ def upload_files(files: List[UploadFile] = File(...)):
             text = process_file_ocr(str(path))
             save_file(str(path), text or "")
             saved.append(path.name)
-        except (OSError, ValueError, RuntimeError):
+        except Exception:
             failed += 1
             path.unlink(missing_ok=True)
         finally:

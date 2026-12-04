@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import json
+from pathlib import Path
 
 def get_db():
     conn = sqlite3.connect(os.environ.get("RECALL_DB_PATH", "recall.db"))
@@ -16,6 +18,19 @@ def init_db():
             indexed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(files)")}
+    additions = {"size": "INTEGER", "mtime_ns": "INTEGER", "embedding": "TEXT",
+                 "embedding_model": "TEXT"}
+    missing = additions.keys() - columns
+    if missing and conn.execute("SELECT EXISTS(SELECT 1 FROM files)").fetchone()[0]:
+        path = Path(os.environ.get("RECALL_DB_PATH", "recall.db"))
+        backup = path.with_name(path.name + ".pre-revamp.bak")
+        if not backup.exists():
+            with sqlite3.connect(backup) as target:
+                conn.backup(target)
+    for field, kind in additions.items():
+        if field in missing:
+            conn.execute(f"ALTER TABLE files ADD COLUMN {field} {kind}")
     conn.execute("CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)")
     conn.commit()
     conn.close()
@@ -92,3 +107,14 @@ def get_all_files_path():
     results = conn.execute("SELECT file_path FROM files").fetchall()
     conn.close()
     return [dict(row) for row in results]
+
+def record_index(file_path, text, size, mtime_ns, vector, model):
+    with get_db() as conn:
+        conn.execute("""
+            INSERT INTO files(file_path, ocr_text, size, mtime_ns, embedding, embedding_model)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(file_path) DO UPDATE SET
+                ocr_text=excluded.ocr_text, size=excluded.size, mtime_ns=excluded.mtime_ns,
+                embedding=excluded.embedding, embedding_model=excluded.embedding_model,
+                indexed_at=CURRENT_TIMESTAMP
+        """, (file_path, text, size, mtime_ns, json.dumps(vector) if vector else None, model))
