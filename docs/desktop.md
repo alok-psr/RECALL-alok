@@ -53,6 +53,10 @@ are a separate release step.
    Add folders, rerun an earlier search, or label files without moving them.
    Re-index after a folder changes.
 
+The interface bundles Space Grotesk and DM Sans as local fonts. It does
+not need a font service or network access for typography. Fonts are licensed
+under the SIL Open Font License; the notices ship with the frontend assets.
+
 The default desktop launch does not download a model or depend on a GPU.
 For optional visual search, install the full backend requirements in the
 same environment, then run `python backend/desktop.py --visual` and re-index.

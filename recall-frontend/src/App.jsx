@@ -27,53 +27,28 @@ const detailFolder = (path, root) => {
   return relative.split('/').slice(0, -1).join(' / ');
 };
 
-const softSpring = { type: 'spring', stiffness: 455, damping: 37, mass: 0.77 };
-const surfaceSpring = { type: 'spring', stiffness: 355, damping: 34, mass: 0.78 };
-const categoryTones = ['lilac', 'amber', 'mint', 'rose'];
+const quickMotion = { duration: 0.15, ease: [0.22, 1, 0.36, 1] };
 
-function ActivePill({ active, group, reduceMotion }) {
-  if (!active || reduceMotion) return null;
-  return <Motion.span aria-hidden="true" className="recall-motion-pill" layoutId={group}
-    initial={false} transition={softSpring}/>;
-}
-
-function ArchiveIllustration({ reduceMotion }) {
+function SearchExample({ exampleRef }) {
   return (
-    <div className="archive-art" aria-hidden="true">
-      <div className="archive-plate-caption"><span>EXAMPLE</span><span>01 / 01</span></div>
-      <div className="archive-coordinate" />
-      <Motion.div className="archive-paper archive-paper-back"
-        initial={reduceMotion ? false : { rotate: -6, x: 20, y: 16, opacity: 0 }}
-        animate={{ rotate: -13, x: 0, y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.045 }}>
-        <span className="archive-paper-index">02</span><span className="archive-paper-line wide"/>
-        <span className="archive-paper-line"/>
-      </Motion.div>
-      <Motion.div className="archive-paper archive-paper-middle"
-        initial={reduceMotion ? false : { rotate: 1, x: -16, y: 16, opacity: 0 }}
-        animate={{ rotate: 9, x: 0, y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.085 }}>
-        <span className="archive-paper-index">03</span><span className="archive-paper-line wide"/>
-        <span className="archive-paper-line"/>
-      </Motion.div>
-      <Motion.div className="archive-paper archive-paper-front"
-        initial={reduceMotion ? false : { scale: 0.976, y: 12, opacity: 0 }}
-        animate={{ scale: 1, y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.13 }}>
-        <header><FileText size={15} /><span>LOCAL DOCUMENT</span><span>PDF</span></header>
-        <strong>December bill</strong>
-        <span className="archive-paper-line wide" />
-        <div className="archive-example-match">
-          <Motion.div className="archive-match-band"
-            initial={reduceMotion ? false : { scaleX: 0.24, opacity: 0 }}
-            animate={{ scaleX: 1, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.25 }} />
-          <span>Electricity</span><small>₹420</small>
+    <figure ref={exampleRef} tabIndex={-1} className="archive-example" aria-labelledby="recall-example-label">
+      <figcaption id="recall-example-label" className="archive-example-label">
+        <span>How search works</span><span><i aria-hidden="true"/>Sample</span>
+      </figcaption>
+      <div className="archive-example-frame">
+        <div className="archive-example-query"><Search size={16} aria-hidden="true"/><strong>electricity</strong><small>1 match</small></div>
+        <div className="archive-example-result"><FileText size={16} aria-hidden="true"/><strong>December bill.pdf</strong><small>Text match</small></div>
+        <div className="archive-example-canvas">
+          <article className="archive-example-document" aria-label="Illustrative bill">
+            <span>Monthly statement</span>
+            <h2>December bill</h2>
+            <div><span>Service: <mark>Electricity</mark></span><strong>₹420.00</strong></div>
+            <div><span>Due 18 December 2026</span><span>INR</span></div>
+          </article>
         </div>
-        <span className="archive-paper-line" /><span className="archive-paper-line short" />
-      </Motion.div>
-      <Motion.div className="archive-example-query"
-        initial={reduceMotion ? false : { y: 8, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }} transition={{ ...surfaceSpring, delay: 0.22 }}>
-        <Search size={15}/><span>electricity</span><span className="archive-query-found">1 match</span>
-      </Motion.div>
-    </div>
+      </div>
+      <p className="archive-example-caption">Search finds the word inside the PDF, not just its filename.</p>
+    </figure>
   );
 }
 
@@ -111,6 +86,7 @@ function App() {
   const [bulkId, setBulkId] = useState('');
   const [bulkStatus, setBulkStatus] = useState('');
   const workspaceRef = useRef(null);
+  const exampleRef = useRef(null);
   const previewPanelRef = useRef(null);
   const recentListRef = useRef(null);
   const openPickerRef = useRef(null);
@@ -761,13 +737,13 @@ function App() {
   };
 
   return (
-    <MotionConfig reducedMotion="user" transition={softSpring}>
+    <MotionConfig reducedMotion="user" transition={quickMotion}>
     <div className={`recall-shell recall-archive ${reduceMotion ? '' : 'recall-motion'}`}>
       <aside className="recall-sidebar" aria-label="Library navigation">
-        <div className="recall-brand"><div className="recall-logo" aria-hidden="true"><span/><span/><span/></div><div><strong>Recall<span>.</span></strong><small>Local archive</small></div></div>
+        <div className="recall-brand"><div className="recall-logo" aria-hidden="true"><span/><span/><span/></div><strong>Recall</strong></div>
         <p className="recall-label">Workspace</p>
-        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} aria-current={screen === 'library' && categoryId == null ? 'page' : undefined} onClick={() => chooseCategory(null)}><ActivePill active={screen === 'library' && categoryId == null} group="workspace-navigation" reduceMotion={reduceMotion}/><Library size={17}/> All files</button>
-        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} aria-current={screen === 'history' ? 'page' : undefined} onClick={() => { setHistoryError(''); setScreen('history'); }}><ActivePill active={screen === 'history'} group="workspace-navigation" reduceMotion={reduceMotion}/><History size={17}/> Search history</button>
+        <button type="button" className={`recall-nav ${screen === 'library' && categoryId == null ? 'active' : ''}`} aria-current={screen === 'library' && categoryId == null ? 'page' : undefined} onClick={() => chooseCategory(null)}><Library size={17}/> All files</button>
+        <button type="button" className={`recall-nav ${screen === 'history' ? 'active' : ''}`} aria-current={screen === 'history' ? 'page' : undefined} onClick={() => { setHistoryError(''); setScreen('history'); }}><History size={17}/> Search history</button>
         <div className="recall-category-nav">
           <div className="recall-category-heading"><span className="recall-label">Categories</span>
             <button type="button" className="recall-icon-button" aria-label="Manage categories" title="Manage categories" onClick={() => setScreen('categories')}><Settings2 size={15}/></button>
@@ -775,17 +751,17 @@ function App() {
           {[...categories,{id:0,name:'Uncategorized'}].map((item) => <button type="button" key={item.id}
             className={`recall-nav ${screen === 'library' && categoryId === item.id ? 'active' : ''}`}
             aria-current={screen === 'library' && categoryId === item.id ? 'page' : undefined}
-            onClick={() => chooseCategory(item.id)}><ActivePill active={screen === 'library' && categoryId === item.id} group="workspace-navigation" reduceMotion={reduceMotion}/><span aria-hidden="true" className="archive-category-dot" data-tone={item.id ? categoryTones[(item.id - 1) % categoryTones.length] : 'muted'}/><span>{item.name}</span></button>)}
+            onClick={() => chooseCategory(item.id)}><span aria-hidden="true" className="archive-category-mark"/><span>{item.name}</span></button>)}
         </div>
         <div className="recall-sidebar-foot"><LockKeyhole size={15}/> Files stay on this device</div>
       </aside>
 
       <main className="recall-main">
-        {(!isWelcome || isMobile) && <header className="recall-top">
+        <header className="recall-top">
           <div className="recall-folder-title">
             <HardDrive size={15}/><span>Local library</span>
-            {folderId && <span className="archive-top-divider" aria-hidden="true">/</span>}
-            {folderId && <span className="archive-top-name" title={folderPath}>{folderName}</span>}
+            {(folderId || isWelcome) && <span className="archive-top-divider" aria-hidden="true">/</span>}
+            {(folderId || isWelcome) && <span className="archive-top-name" title={folderPath || undefined}>{isWelcome ? 'Setup' : folderName}</span>}
           </div>
           <div className="recall-actions">
             {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
@@ -793,7 +769,7 @@ function App() {
               ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
               : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing || pickingFolder || categoryBusy}><FolderPlus size={15}/> Add folder</button>}
           </div>
-        </header>}
+        </header>
 
         {pickerError && <div role="alert" className="recall-banner">{pickerError}</div>}
         {screen === 'categories' ? (
@@ -840,27 +816,30 @@ function App() {
             </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
           </section>
         ) : !folderId ? (
-          <section className="archive-welcome">
-            <Motion.div className="archive-welcome-copy"
-              initial={reduceMotion ? false : { opacity: 0, y: 7 }}
-              animate={{ opacity: 1, y: 0 }} transition={surfaceSpring}>
-              <span className="archive-eyebrow"><span/> PRIVATE BY DESIGN</span>
-              <h1>Find what you<br className="archive-title-break"/> <em>remember.</em></h1>
-              <p>Find a file by the words inside it, even if you’ve forgotten its name. Start with one folder of PDFs, scans, or photos.</p>
-              {foldersStatus === 'loading' ? <p role="status">Opening your library…</p>
-                : foldersStatus === 'error' ? <><p role="alert">Couldn’t connect to Recall’s local library.</p>
-                  <button className="recall-button" onClick={() => { setFoldersStatus('loading'); setFoldersRetry((current) => current + 1); }}>Try again</button></>
-                : !isMobile && <button ref={openPickerRef} type="button" className="recall-button primary archive-start" disabled={pickingFolder} onClick={pickFolder}>
-                  <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'} <ArrowRight size={16}/>
-                </button>}
-              <div className="archive-privacy"><LockKeyhole size={13}/> No account. Your files stay on this device.</div>
-            </Motion.div>
-            <ArchiveIllustration reduceMotion={reduceMotion}/>
+          <section className="archive-welcome" aria-labelledby="recall-welcome-title">
+            <div className="archive-welcome-copy">
+              <span className="archive-eyebrow"><span/> First launch</span>
+              <h1 id="recall-welcome-title">Start with a folder.</h1>
+              <p>Find PDFs, scans, and photos by the words inside them. Recall only indexes folders you choose.</p>
+              <div className="archive-welcome-actions">
+                {foldersStatus === 'loading' ? <span role="status">Opening your library…</span>
+                  : foldersStatus === 'error' ? <><span role="alert">Couldn’t connect to Recall’s local library.</span>
+                    <button className="recall-button" type="button" onClick={() => { setFoldersStatus('loading'); setFoldersRetry((current) => current + 1); }}>Try again</button></>
+                  : !isMobile && <button ref={openPickerRef} type="button" className="recall-button primary archive-start" disabled={pickingFolder} onClick={pickFolder}>
+                    <FolderPlus size={17}/> {pickingFolder ? 'Opening picker…' : 'Choose a folder'}
+                  </button>}
+                <button type="button" className="archive-example-link" onClick={() => {
+                  exampleRef.current?.focus({ preventScroll: true });
+                  exampleRef.current?.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' });
+                }}>View sample search <ArrowRight size={14}/></button>
+              </div>
+              <div className="archive-privacy"><LockKeyhole size={13}/> No account or upload needed.</div>
+            </div>
+            <SearchExample exampleRef={exampleRef}/>
           </section>
         ) : (
           <>
             <section className="recall-search-section" aria-label="Search library">
-              <div className="archive-search-caption"><span className="archive-eyebrow"><span/> SEARCH YOUR FILES</span></div>
               <div className="recall-search-anchor"
                 onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false); }}
                 onKeyDown={(event) => {
@@ -880,9 +859,8 @@ function App() {
                 {!searchQuery && !isMobile && <kbd className="recall-search-shortcut" title="Focus search">{keyboardHint}</kbd>}
                 <div className="archive-search-scope">
                   <Motion.span key={`${folderId}/${categoryId}`} className="archive-scope-text"
-                    initial={reduceMotion ? false : { opacity: 0.35, x: -4 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.18 }}>
+                    initial={reduceMotion ? false : { opacity: 0.5 }}
+                    animate={{ opacity: 1 }}>
                     <FolderOpen size={15}/><span title={scopeLabel}>{scopeLabel || 'Indexed folder'}</span>
                     {folders.length > 1 && <ChevronDown size={13}/>}
                   </Motion.span>
@@ -897,9 +875,9 @@ function App() {
               </form>
               <AnimatePresence>
               {recentVisible && <Motion.div ref={recentListRef} className="recall-quick-history" aria-label="Recent searches"
-                initial={reduceMotion ? false : { opacity: 0, y: -5, scale: 0.992 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reduceMotion ? undefined : { opacity: 0, y: -3, transition: { duration: 0.11 } }}>
+                initial={reduceMotion ? false : { opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0, transition: { duration: 0.09 } }}>
                 <span className="recall-label">Recent in this folder</span>
                 {recentInScope.map((entry) => <button type="button" key={JSON.stringify([entry.query, entry.mode, entry.categoryId])}
                   className="recall-history-link" onClick={() => runFromHistory(entry)}><History size={15}/><span>{entry.query}</span></button>)}
@@ -913,7 +891,7 @@ function App() {
                     <button key={mode} type="button" aria-pressed={searchMode === mode} onClick={() => {
                       setSearchMode(mode);
                       if (submittedQuery && searchQuery.trim()) performSearch(null, mode);
-                    }}><ActivePill active={searchMode === mode} group="search-mode" reduceMotion={reduceMotion}/>{modeLabels[mode]}</button>)}
+                    }}>{modeLabels[mode]}</button>)}
                 </div>}
                 {searchWarning && <span className="recall-muted" role="status">{searchWarning}</span>}
               </div>
@@ -931,8 +909,8 @@ function App() {
                   <button type="button" className="recall-button" aria-pressed={selectMode} disabled={categoryBusy || (!selectMode && !activeResults.length)}
                     onClick={() => { if (selectMode) resetSelection(); else { setSelectMode(true); setBulkId(''); setSelectedResult(null); } }}>{selectMode ? 'Done selecting' : 'Select files'}</button>
                   <div className="recall-segmented icon-segmented" aria-label="Result layout">
-                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><ActivePill active={layout === 'list'} group="view-mode" reduceMotion={reduceMotion}/><List size={17}/></button>
-                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><ActivePill active={layout === 'grid'} group="view-mode" reduceMotion={reduceMotion}/><LayoutGrid size={16}/></button>
+                    <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><List size={17}/></button>
+                    <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><LayoutGrid size={16}/></button>
                   </div>
                   </div>
                 </header>
@@ -950,6 +928,10 @@ function App() {
                 {searchError ? <div className="recall-empty compact" role="alert"><h2>Search couldn’t finish</h2><p>{searchError}</p><button className="recall-button" onClick={performSearch}>Try again</button></div>
                   : isSearching || (!submittedQuery && !libraryPage && !libraryError) ? <div className="recall-empty compact" role="status">{isSearching ? 'Searching your library…' : 'Loading your files…'}</div>
                   : activeResults.length ? (
+                    <>
+                    {layout === 'list' && <div className="archive-result-columns" aria-hidden="true">
+                      <span>Name</span>{(submittedQuery || selectMode) && <span>{selectMode ? 'Selected' : 'Match'}</span>}
+                    </div>}
                     <div ref={resultsRef} className={`recall-file-list ${layout === 'grid' ? 'grid-mode' : ''}`}>
                       {activeResults.map((result,i) => (
                         <button type="button" key={result.id} data-result tabIndex={0}
@@ -975,6 +957,7 @@ function App() {
                         </button>
                       ))}
                     </div>
+                    </>
                   ) : <div className="recall-empty compact">
                     <div className="recall-empty-icon"><Search size={23}/></div>
                     <h2>{submittedQuery ? 'No matches' : categoryId == null ? (isIndexing ? 'Getting your files ready' : 'No indexed files yet') : 'No files in this category'}</h2>
@@ -994,8 +977,8 @@ function App() {
                   event.preventDefault(); setPreviewWidth(limitWidth(widths[event.key]));
                 }}/>}
               {selectedResult && <Motion.aside ref={previewPanelRef} className="recall-preview" aria-label="File preview"
-                initial={reduceMotion ? false : { opacity: 0.45, x: 8, scale: 0.991 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }} transition={surfaceSpring}>
+                initial={reduceMotion ? false : { opacity: 0.68, x: 7 }}
+                animate={{ opacity: 1, x: 0 }}>
                 <div className="recall-preview-top">
                   <div><span className="recall-label">Preview · {ext(selectedResult.filename).toUpperCase()}</span><h2 title={selectedResult.filename}>{selectedResult.filename}</h2></div>
                   <button className="recall-icon-button" type="button" aria-label="Close preview" onClick={closePreview}><X size={17}/></button>
@@ -1006,7 +989,7 @@ function App() {
                 </div>}
                 <div className="archive-preview-scroll">
                 <Motion.div key={selectedResult.id} className="recall-preview-body"
-                  initial={reduceMotion ? false : { opacity: 0.76, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.19, ease: 'easeOut' }}>
+                  initial={reduceMotion ? false : { opacity: 0.84 }} animate={{ opacity: 1 }}>
                   {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onError={() => setPreviewError('Image preview is unavailable.')}/>
                     : ext(selectedResult.filename) === 'pdf' ? (desktopApi
                       ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
@@ -1031,7 +1014,7 @@ function App() {
                       Apply {suggestion.category.name}
                     </button>
                   </div>}
-                <div className="archive-preview-path"><small className="recall-preview-path" title={selectedResult.path}>{selectedResult.path}</small></div>
+                <div className="archive-preview-path"><small className="recall-preview-path" title={selectedResult.path}>Folder: {detailFolder(selectedResult.path, folderPath) || folderName}</small></div>
                 </div>
               </Motion.aside>}
             </div>

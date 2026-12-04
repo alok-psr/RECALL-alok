@@ -55,15 +55,12 @@
 @media(max-width:920px){.recall-content.with-preview{grid-template-columns:minmax(0,1fr);row-gap:12px}.recall-preview{position:static;grid-row:1}.recall-preview-grip{display:none}}
 @media(max-width:600px){.recall-search-shortcut{display:none}.recall-results-header{flex-wrap:wrap}.recall-result-controls{justify-content:flex-start}}
 
-/* Feedback on intent only; leave lists and text still while scanning them. */
-.recall-motion .recall-nav,.recall-motion .recall-segmented button{position:relative;isolation:isolate}
-.recall-motion .recall-nav.active,.recall-motion .recall-segmented button[aria-pressed=true]{background:transparent}
-.recall-motion-pill{position:absolute;inset:0;z-index:-1;background:var(--r-select);border-radius:inherit;pointer-events:none}
+/* Short feedback without scaling text or targets. */
 .recall-preview,.recall-quick-history{transform-origin:top center}
 @media(prefers-reduced-motion:no-preference){
-  .recall-motion .recall-button,.recall-motion .recall-icon-button,.recall-motion .recall-file-row,.recall-motion .recall-nav,.recall-motion .recall-segmented button{
-    transition:background-color 140ms ease,color 140ms ease,box-shadow 160ms ease,transform 170ms cubic-bezier(.2,.8,.25,1);
+  .recall-motion .recall-button,.recall-motion .recall-icon-button,.recall-motion .recall-nav,.recall-motion .recall-segmented button{
+    transition:background-color 110ms ease,color 110ms ease,box-shadow 110ms ease;
   }
-  .recall-motion .recall-button:not(:disabled):active,.recall-motion .recall-icon-button:not(:disabled):active,.recall-motion .recall-segmented button:active{transform:scale(.965)}
-  .recall-motion .recall-search{transition:border-color 140ms ease,box-shadow 170ms ease}
+  .recall-motion .recall-button:not(:disabled):active{box-shadow:inset 0 0 0 1px currentColor}
+  .recall-motion .recall-search{transition:border-color 110ms ease,box-shadow 110ms ease}
 }

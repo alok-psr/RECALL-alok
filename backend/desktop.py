@@ -153,7 +153,7 @@ def main(argv=None):
     try:
         with local_server(app, dist, args.port) as url:
             window = webview.create_window("Recall", url, width=1240, height=820,
-                                           min_size=(760, 540), background_color="#11151e")
+                                           min_size=(760, 540), background_color="#1c1d20")
 
             def native_folder():
                 selected = window.create_file_dialog(webview.FileDialog.FOLDER)
