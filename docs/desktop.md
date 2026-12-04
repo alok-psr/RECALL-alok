@@ -53,7 +53,7 @@ are a separate release step.
    Add folders, rerun an earlier search, or label files without moving them.
    Re-index after a folder changes.
 
-The interface bundles Space Grotesk and DM Sans as local fonts. It does
+The interface bundles Fraunces and DM Sans as local fonts. It does
 not need a font service or network access for typography. Fonts are licensed
 under the SIL Open Font License; the notices ship with the frontend assets.
 

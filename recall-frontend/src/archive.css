@@ -14,7 +14,7 @@
   --archive-paper: #eee9df;
   --archive-paper-ink: #282621;
   --archive-gutter: clamp(17px, 2.6vw, 37px);
-  --archive-display: "Space Grotesk Variable", system-ui, sans-serif;
+  --archive-display: "Fraunces Variable", Georgia, serif;
   --archive-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   grid-template-columns: 216px minmax(0, 1fr);
   font-family: "DM Sans Variable", system-ui, sans-serif;
@@ -23,7 +23,6 @@
 .recall-archive .recall-sidebar { padding: 25px 16px 17px; border-color: var(--archive-line); }
 .recall-archive .recall-brand { margin-bottom: 26px; gap: 10px; }
 .recall-archive .recall-brand strong {
-  font-family: var(--archive-display);
   font-size: 23px;
   font-weight: 700;
   letter-spacing: -.053em;
@@ -112,10 +111,10 @@
   font-family: var(--archive-display);
   font-size: clamp(34px, 4.65vw, 66px);
   line-height: 1;
-  letter-spacing: -.069em;
-  font-weight: 650;
+  letter-spacing: -.055em;
+  font-weight: 620;
   margin: 14px 0 17px;
-  max-width: 10ch;
+  max-width: 12ch;
 }
 .archive-welcome-copy p { margin: 0 0 21px; max-width: 34ch; color: var(--r-muted); font-size: 15px; line-height: 1.6; }
 .archive-welcome-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -151,7 +150,7 @@
   border: 1px solid #f6f2e9;
 }
 .archive-example-document > span { font: 650 10px var(--archive-mono); letter-spacing: .075em; text-transform: uppercase; color: #5e574b; }
-.archive-example-document h2 { font: 650 clamp(19px, 2.1vw, 29px)/1.08 var(--archive-display); letter-spacing: -.05em; margin: 4px 0 10px; }
+.archive-example-document h2 { font: 620 clamp(19px, 2.1vw, 29px)/1.08 var(--archive-display); letter-spacing: -.05em; margin: 4px 0 10px; }
 .archive-example-document > div { display: flex; gap: 9px; justify-content: space-between; border-top: 1px solid #c7bdb0; padding: 5px 0; font-size: 12px; }
 .archive-example-document mark { background: #efd6a8; color: #382914; padding: 1px 2px; }
 .archive-example-caption { margin: 9px 0 0; color: var(--r-muted); font-size: 12px; }
@@ -190,7 +189,7 @@
 .recall-archive .recall-content { padding-inline: var(--archive-gutter); }
 .recall-archive .recall-results { background: transparent; border: 0; border-radius: 0; }
 .recall-archive .recall-results-header { padding: 2px 0 10px; border: 0; background: transparent; }
-.recall-archive .recall-results-header h1 { font: 650 25px/1.08 var(--archive-display); letter-spacing: -.05em; overflow-wrap: anywhere; }
+.recall-archive .recall-results-header h1 { font: 620 25px/1.08 var(--archive-display); letter-spacing: -.05em; overflow-wrap: anywhere; }
 .recall-archive .recall-history { margin-inline: var(--archive-gutter); border-radius: 3px; }
 .recall-archive .recall-history .recall-results-header { padding: 14px 16px; border-bottom: 1px solid var(--r-line); }
 .archive-result-columns { display: flex; justify-content: space-between; padding: 7px 11px; border-bottom: 1px solid var(--r-line); }
@@ -216,7 +215,7 @@
 
 .recall-archive .recall-preview { display: flex; flex-direction: column; max-height: max(300px, calc(100dvh - 55px)); border-radius: 3px; border-color: var(--r-line); background: var(--r-panel); }
 .recall-archive .recall-preview-top { flex-shrink: 0; padding: 10px 12px 5px; border: 0; background: transparent; }
-.recall-archive .recall-preview-top h2 { margin-top: 3px; font: 650 15px/1.23 var(--archive-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recall-archive .recall-preview-top h2 { margin-top: 3px; font-size: 15px; font-weight: 650; line-height: 1.23; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recall-archive .recall-preview-actions { flex-shrink: 0; padding: 4px 12px 10px; gap: 6px; border: 0; }
 .recall-archive .recall-preview-actions .recall-button { min-height: 32px; padding: 4px 8px; }
 .archive-preview-scroll { min-height: 0; overflow: auto; }
