@@ -5,7 +5,7 @@ import './workspace.css';
 import './archive.css';
 import { addHistory, loadHistory, removeHistory, storeHistory } from './searchHistory.js';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, MotionConfig, motion as Motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion as Motion, useIsPresent, useReducedMotion } from 'motion/react';
 
 const desktopApi = document.querySelector('meta[name="recall-api-base"]')?.content;
 const API_BASE = desktopApi || 'http://localhost:8000';
@@ -27,7 +27,22 @@ const detailFolder = (path, root) => {
   return relative.split('/').slice(0, -1).join(' / ');
 };
 
-const quickMotion = { duration: 0.15, ease: [0.22, 1, 0.36, 1] };
+const quickMotion = { duration: 0.16, ease: [0.22, 1, 0.36, 1] };
+
+function PreviewPanel({ panelRef, reduceMotion, children }) {
+  const isPresent = useIsPresent();
+  return <Motion.aside ref={panelRef} className="recall-preview" aria-label="File preview"
+    inert={!isPresent} aria-hidden={isPresent ? undefined : true}
+    initial={reduceMotion ? false : { opacity: 0, x: 12 }}
+    animate={{ opacity: 1, x: 0 }}
+    exit={reduceMotion ? { transition: { duration: 0 } } : { opacity: 0, x: 8, transition: { duration: 0.14 } }}>
+    {children}
+  </Motion.aside>;
+}
+
+function revealPreviewImage(event) {
+  event.currentTarget.classList.add('recall-image-ready');
+}
 
 function SearchExample({ exampleRef }) {
   return (
@@ -81,6 +96,7 @@ function App() {
   const [pickingFolder, setPickingFolder] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [previewWidth, setPreviewWidth] = useState(() => limitWidth(Number(readPreference('recall.preview-width')) || 44));
+  const [resizingPreview, setResizingPreview] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [marked, setMarked] = useState([]);
   const [bulkId, setBulkId] = useState('');
@@ -764,7 +780,7 @@ function App() {
             {(folderId || isWelcome) && <span className="archive-top-name" title={folderPath || undefined}>{isWelcome ? 'Setup' : folderName}</span>}
           </div>
           <div className="recall-actions">
-            {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
+            {folderId && !isMobile && <button type="button" className="recall-button" onClick={() => indexFolder()} disabled={isIndexing}><RefreshCw size={15} className={isIndexing ? 'recall-indexing-icon' : undefined}/> {isIndexing ? 'Indexing' : 'Re-index'}</button>}
             {isMobile
               ? <label className="recall-button"><FolderPlus size={15}/> Upload<input className="sr-only" type="file" multiple accept="image/*,.pdf" onChange={uploadFiles}/></label>
               : folderId && <button type="button" className="recall-button" onClick={pickFolder} disabled={isIndexing || pickingFolder || categoryBusy}><FolderPlus size={15}/> Add folder</button>}
@@ -773,7 +789,7 @@ function App() {
 
         {pickerError && <div role="alert" className="recall-banner">{pickerError}</div>}
         {screen === 'categories' ? (
-          <section className="recall-history" aria-label="Manage categories">
+          <section className="recall-history recall-screen-enter" aria-label="Manage categories">
             <header className="recall-results-header"><div><h1>Categories</h1><p>Organize Recall’s index without moving or renaming files on disk.</p></div></header>
             <form className="recall-category-form" onSubmit={saveCategory}>
               <label>{editingCategory ? 'Rename category' : 'New category'}
@@ -800,7 +816,7 @@ function App() {
             </ul>
           </section>
         ) : screen === 'history' ? (
-          <section className="recall-history" aria-label="Search history">
+          <section className="recall-history recall-screen-enter" aria-label="Search history">
             <header className="recall-results-header">
               <div><h1>Search history</h1><p>Your last 20 searches, stored on this device.</p></div>
               {history.length > 0 && <button type="button" className="recall-button" onClick={() => setHistory([])}><Trash2 size={15}/> Clear history</button>}
@@ -816,7 +832,7 @@ function App() {
             </ul> : <div className="recall-empty compact"><History size={23}/><h2>No recent searches</h2><p>Successful searches will appear here.</p></div>}
           </section>
         ) : !folderId ? (
-          <section className="archive-welcome" aria-labelledby="recall-welcome-title">
+          <section className="archive-welcome recall-screen-enter" aria-labelledby="recall-welcome-title">
             <div className="archive-welcome-copy">
               <span className="archive-eyebrow"><span/> First launch</span>
               <h1 id="recall-welcome-title">Start with a folder.</h1>
@@ -899,7 +915,7 @@ function App() {
               {(isListening || isTranscribing) && <p className="recall-muted" role="status">{isTranscribing ? 'Transcribing…' : 'Listening…'}</p>}
             </section>
 
-            <div ref={workspaceRef} style={{ '--preview-width': `${previewWidth}%` }} className={`recall-content ${selectedResult ? 'with-preview' : ''}`}>
+            <div ref={workspaceRef} style={{ '--preview-width': `${previewWidth}%` }} className={`recall-content ${selectedResult ? 'with-preview' : ''} ${resizingPreview ? 'resizing-preview' : ''}`}>
               <section className="recall-results" aria-label="Files">
                 <header className="recall-results-header">
                   <div><h1>{submittedQuery ? (categoryId == null ? 'Search results' : `Search in ${categoryLabel}`) : categoryLabel}</h1>
@@ -908,7 +924,7 @@ function App() {
                   <div className="recall-result-controls">
                   <button type="button" className="recall-button" aria-pressed={selectMode} disabled={categoryBusy || (!selectMode && !activeResults.length)}
                     onClick={() => { if (selectMode) resetSelection(); else { setSelectMode(true); setBulkId(''); setSelectedResult(null); } }}>{selectMode ? 'Done selecting' : 'Select files'}</button>
-                  <div className="recall-segmented icon-segmented" aria-label="Result layout">
+                  <div className="recall-segmented icon-segmented" aria-label="Result layout" data-layout={layout}>
                     <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><List size={17}/></button>
                     <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><LayoutGrid size={16}/></button>
                   </div>
@@ -969,16 +985,20 @@ function App() {
               </section>
               {selectedResult && <div className="recall-preview-grip" tabIndex={0} role="separator" aria-label="Resize file preview"
                 aria-orientation="vertical" aria-valuemin={34} aria-valuemax={57} aria-valuenow={Math.round(previewWidth)}
-                onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); setWidthFromPointer(event); }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setResizingPreview(true); setWidthFromPointer(event);
+                }}
+                onLostPointerCapture={() => setResizingPreview(false)}
                 onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setWidthFromPointer(event); }}
                 onKeyDown={(event) => {
                   const widths = { ArrowLeft: previewWidth + 2, ArrowRight: previewWidth - 2, Home: 34, End: 57 };
                   if (!(event.key in widths)) return;
                   event.preventDefault(); setPreviewWidth(limitWidth(widths[event.key]));
                 }}/>}
-              {selectedResult && <Motion.aside ref={previewPanelRef} className="recall-preview" aria-label="File preview"
-                initial={reduceMotion ? false : { opacity: 0.68, x: 7 }}
-                animate={{ opacity: 1, x: 0 }}>
+              <AnimatePresence>
+              {selectedResult && <PreviewPanel key="file-preview" panelRef={previewPanelRef} reduceMotion={reduceMotion}>
                 <div className="recall-preview-top">
                   <div><span className="recall-label">Preview · {ext(selectedResult.filename).toUpperCase()}</span><h2 title={selectedResult.filename}>{selectedResult.filename}</h2></div>
                   <button className="recall-icon-button" type="button" aria-label="Close preview" onClick={closePreview}><X size={17}/></button>
@@ -989,10 +1009,10 @@ function App() {
                 </div>}
                 <div className="archive-preview-scroll">
                 <Motion.div key={selectedResult.id} className="recall-preview-body"
-                  initial={reduceMotion ? false : { opacity: 0.84 }} animate={{ opacity: 1 }}>
-                  {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onError={() => setPreviewError('Image preview is unavailable.')}/>
+                  initial={reduceMotion ? false : { opacity: 0.65, y: 4 }} animate={{ opacity: 1, y: 0 }}>
+                  {isImage(selectedResult.filename) ? <img src={`${API_BASE}/file/${selectedResult.id}`} alt={selectedResult.filename} onLoad={revealPreviewImage} onError={() => setPreviewError('Image preview is unavailable.')}/>
                     : ext(selectedResult.filename) === 'pdf' ? (desktopApi
-                      ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
+                      ? <figure className="recall-pdf-first"><img src={`${API_BASE}/file/${selectedResult.id}/preview-page`} alt={`Page 1 of ${selectedResult.filename}`} onLoad={revealPreviewImage} onError={() => setPreviewError('PDF preview unavailable. You can still open the original.')}/>
                         <figcaption>Page 1 · Open the file to view all pages</figcaption></figure>
                       : <iframe title={selectedResult.filename} src={`${API_BASE}/file/${selectedResult.id}`}/>)
                     : <p className="recall-muted">Preview unavailable for this file type.</p>}
@@ -1016,7 +1036,8 @@ function App() {
                   </div>}
                 <div className="archive-preview-path"><small className="recall-preview-path" title={selectedResult.path}>Folder: {detailFolder(selectedResult.path, folderPath) || folderName}</small></div>
                 </div>
-              </Motion.aside>}
+              </PreviewPanel>}
+              </AnimatePresence>
             </div>
             <footer className="recall-status" aria-label="Library status">
               <span role="status">{indexStatus === 'error' ? 'Indexing failed. Check that the folder is available.' : isIndexing
