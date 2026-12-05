@@ -4,7 +4,7 @@
 
 Recall is a local desktop search app for PDFs, scans, screenshots, and photos. Pick a folder, search by a phrase you remember, and preview the result without opening a pile of files.
 
-[Windows x64 installer (.exe)](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe) · [Linux x86_64 Flatpak](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
+[Product site](https://recall-desktop.vercel.app/) · [Windows x64 installer (.exe)](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe) · [Linux x86_64 Flatpak](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
 
 ## Offline demo
 
