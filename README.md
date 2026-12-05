@@ -8,11 +8,11 @@ Recall is a local desktop search app for PDFs, scans, screenshots, and photos. P
 
 ## Offline demo
 
-[![Recall product trailer: search inside a scanned PDF and find a photo by what’s pictured](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer-narrated.mp4?raw=true)
+[![Recall quick start: index a folder, search a scanned PDF, and find a photo by what’s pictured](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer-narrated.mp4?raw=true)
 
-[Watch the 19-second narrated trailer](docs/media/recall-product-trailer-narrated.mp4?raw=true) · [Watch the uncut app walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
+[Watch the 31-second narrated quick start](docs/media/recall-product-trailer-narrated.mp4?raw=true) · [Watch the uncut app walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
 
-Recall finds **glacier survey** inside an image-only PDF with OCR, then finds **astronaut** in a photo named `frame-01.png` by its visual content. The trailer uses real app footage recorded with external requests blocked. Narration by George from [ElevenLabs](https://elevenlabs.io/).
+Watch Recall index a folder, find **glacier survey** inside an image-only PDF with OCR, and find an **astronaut** in a photo named `frame-01.png` by its visual content. The quick start uses real app footage recorded with external requests blocked. English captions are included, with narration by Jessica from [ElevenLabs](https://elevenlabs.io/).
 
 The demo uses the source build with the optional CLIP model already cached. The desktop beta installers include text and OCR search; they do not bundle CLIP. [Astronaut photo: NASA, via scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
 
