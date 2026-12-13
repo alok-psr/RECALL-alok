@@ -1,20 +1,22 @@
 # Recall
 
-> An offline, privacy-first universal file search engine. Find anything across your documents and images using text search, AI-powered visual recognition, and voice input — all running locally on your machines
-
 Recall is a local desktop search app for PDFs, scans, screenshots, and photos. Pick a folder, search by a phrase you remember, and preview the result without opening a pile of files.
 
-[Product site](https://recall-desktop.vercel.app/) · [Windows x64 installer (.exe)](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe) · [Linux x86_64 Flatpak](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
+[Product site](https://recall.alok.quest/) ([Vercel mirror](https://recall-desktop.vercel.app/)) · [Windows x64 installer (.exe)](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe) · [Linux x86_64 Flatpak](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
 
-## Offline demo
+## Screenshots and demo
 
-[![Recall quick start: index a folder, search a scanned PDF, and find a photo by what’s pictured](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer-narrated.mp4?raw=true)
+**Search the contents of your files**
 
-[Watch the 31-second narrated quick start](docs/media/recall-product-trailer-narrated.mp4?raw=true) · [Watch the uncut app walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
+![Recall desktop interface showing local document search results](website/public/search.webp)
 
-Watch Recall index a folder, find **glacier survey** inside an image-only PDF with OCR, and find an **astronaut** in a photo named `frame-01.png` by its visual content. The quick start uses real app footage recorded with external requests blocked. English captions are included, with narration by Jessica from [ElevenLabs](https://elevenlabs.io/).
+**See Recall in action**
 
-The demo uses the source build with the optional CLIP model already cached. The desktop beta installers include text and OCR search; they do not bundle CLIP. [Astronaut photo: NASA, via scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
+[![Recall quick-start preview showing the search workflow](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer-narrated.mp4?raw=true)
+
+[Watch the 31-second demo](docs/media/recall-product-trailer-narrated.mp4?raw=true) · [Watch the full walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
+
+The demo shows folder indexing, text search inside a scanned PDF, and visual search with the optional CLIP model. The desktop beta includes text and OCR search; it does not bundle CLIP.
 
 ## Try it
 
