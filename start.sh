@@ -53,14 +53,14 @@ fi
 # ── start backend ──
 echo -e "${YELLOW}→ Starting FastAPI backend on port 8000...${NC}"
 cd "$BACKEND_DIR"
-fastapi dev main.py --host 0.0.0.0 &
+python -m uvicorn main:app --host 127.0.0.1 &
 BACKEND_PID=$!
 echo -e "${GREEN}✓ Backend started (PID $BACKEND_PID)${NC}"
 
 # ── start frontend ──
 echo -e "${YELLOW}→ Starting frontend on port 5173...${NC}"
 cd "$FRONTEND_DIR"
-npm run dev -- --host &
+npm run dev -- --host 127.0.0.1 &
 FRONTEND_PID=$!
 echo -e "${GREEN}✓ Frontend started (PID $FRONTEND_PID)${NC}"
 

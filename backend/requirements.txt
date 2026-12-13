@@ -79,3 +79,5 @@ verovio==6.1.0
 watchdog==6.0.0
 watchfiles==1.1.1
 websockets==16.0
+
+pypdf==7.2.0

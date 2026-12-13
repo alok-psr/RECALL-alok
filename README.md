@@ -2,224 +2,69 @@
 
 > An offline, privacy-first universal file search engine. Find anything across your documents and images using text search, AI-powered visual recognition, and voice input — all running locally on your machines
 
----
+Recall is a local desktop search app for PDFs, scans, screenshots, and photos. Pick a folder, search by a phrase you remember, and preview the result without opening a pile of files.
 
-## What it does
+[Product site](https://recall-desktop.vercel.app/) · [Windows x64 installer (.exe)](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe) · [Linux x86_64 Flatpak](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
 
-Recall lets you point to a folder on your machine and search through it using natural language. It combines OCR text extraction with visual AI embeddings so you can find a document by its content ("aadhaar"), find a photo by what's in it ("dog", "wedding", "beach"), or speak your query in any language.
+## Offline demo
 
-Everything runs locally. No cloud, no API keys, no internet required after setup.
+[![Recall quick start: index a folder, search a scanned PDF, and find a photo by what’s pictured](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer-narrated.mp4?raw=true)
 
----
+[Watch the 31-second narrated quick start](docs/media/recall-product-trailer-narrated.mp4?raw=true) · [Watch the uncut app walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
 
-## Folder Structure
+Watch Recall index a folder, find **glacier survey** inside an image-only PDF with OCR, and find an **astronaut** in a photo named `frame-01.png` by its visual content. The quick start uses real app footage recorded with external requests blocked. English captions are included, with narration by Jessica from [ElevenLabs](https://elevenlabs.io/).
 
-```
-RECALL/
-├── backend/
-│   ├── main.py                  # FastAPI server, all routes
-│   ├── process.py               # Full search pipeline (OCR + CLIP merge)
-│   ├── requirements.txt
-│   ├── recall.db                # SQLite index (auto created)
-│   ├── db/
-│   │   ├── __init__.py
-│   │   └── db_utils.py          # All SQLite operations
-│   ├── models/
-│   │   ├── __init__.py
-│   │   ├── CLIP.py              # CLIP visual embedding
-│   │   └── OCR.py               # Tesseract OCR extraction
-│   ├── process_folder/
-│   │   ├── __init__.py
-│   │   ├── process_clip.py      # Run CLIP on a folder
-│   │   └── process_ocr.py       # Run OCR on a folder + PDF handling
-│   └── observer/
-│       └── observer.py          # Watchdog folder monitor
-├── recall-frontend/
-│   ├── src/
-│   │   ├── App.jsx              # Single page React app
-│   │   ├── main.jsx
-│   │   └── index.css
-│   ├── vite.config.js
-│   └── package.json
-├── start.sh                     # One command to start everything
-└── docker-compose.yml           # Docker setup
+The demo uses the source build with the optional CLIP model already cached. The desktop beta installers include text and OCR search; they do not bundle CLIP. [Astronaut photo: NASA, via scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
+
+## Try it
+
+> [!NOTE]
+> **Desktop beta.** These downloads are previews, not final v1. [Release notes and SHA-256 checksums](https://github.com/alok-psr/RECALL-alok/releases/tag/v1.0.0-beta.3).
+
+**Windows x64:** Download [Recall-Setup-x64.exe](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe), double-click it, and open Recall from the Start menu. The installer is unsigned. If Microsoft Edge WebView2 is missing, setup needs an internet connection to install it. Python, Node.js, and a terminal are not required.
+
+**Linux x86_64:** Download the [Flatpak bundle](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak). It requires Flatpak and the GNOME runtime from Flathub.
+
+```sh
+flatpak install --user ./Recall-linux-x86_64.flatpak
 ```
 
----
+On Linux, open Recall from your app menu. The beta ships with text and OCR search; visual search is available as an optional source-run feature.
 
-## Tech Stack
+1. **Choose a folder.** You decide what gets indexed, including its subfolders.
+2. **Search for what you remember.** Try a filename or a phrase inside a PDF or screenshot.
+3. **Preview and organize.** Open the original, assign a category without moving the file, or return to a recent search.
 
-| Layer | Technology |
-|---|---|
-| Frontend | Vite + React + Tailwind CSS |
-| Backend | Python FastAPI |
-| OCR | Tesseract (pytesseract) |
-| Object Recognition | CLIP (openai/clip-vit-base-patch32) |
-| Database | SQLite |
-| PDF Handling | pdf2image + poppler |
-| Voice Input | Web Speech API (browser) + Whisper (local fallback) |
-| Mobile | Capacitor (Android APK from web app) |
-| Distribution | Docker + start.sh |
+The default desktop build needs no account, GPU, or model download. Search and indexing run on your machine. The local index stores extracted text and filenames, so treat it like the files it describes.
 
----
+## How search works
 
-## How It Works
+| | What Recall does |
+| :--- | :--- |
+| **Read** | Uses embedded PDF text when available and Tesseract OCR for scans, screenshots, and PDF pages without text. |
+| **Find** | Ranks filename and text matches with SQLite full-text search. Optional CLIP visual search uses image features cached during indexing and can require a model download the first time. |
+| **Refresh** | Re-index on demand after adding, editing, or moving files. Unchanged files skip the expensive work; deleted files are removed from the index. |
+| **Browse** | Switch between list and grid, preview PDFs and images, edit categories, and replay or clear search history. |
 
-### Indexing Pipeline
+## Development
 
-```
-User selects folder
-        ↓
-File scanner detects images and PDFs
-        ↓
-PDFs → converted to images page by page (pdf2image)
-        ↓
-Each file runs:
-  ├── Tesseract OCR → extracts all text
-  └── (Full Search only) CLIP → generates visual embedding live
-        ↓
-OCR text saved to SQLite with file path
-        ↓
-Index ready — all future text searches are instant SQL queries
+<details>
+<summary>Run in a browser and verify a change</summary>
+
+The desktop and browser builds share a React interface and a local FastAPI backend. For browser development on Linux, use Python 3.12, Node.js 22.12 or newer on a supported LTS line, SQLite with FTS5, Tesseract, Poppler, and Tk for the folder picker.
+
+```sh
+python3 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements-core.txt
+npm --prefix recall-frontend ci
+bash start.sh
 ```
 
-### Search Modes
+Open `http://127.0.0.1:5173`. The API is local development infrastructure; don't expose it publicly. For desktop dependencies, optional visual mode, and where the app stores its data, see the [desktop guide](docs/desktop.md).
 
-**Text Search**
-Queries the SQLite index using SQL `LIKE` matching against extracted OCR text. Instant after indexing. Best for documents, cards, forms, any file with readable text.
-
-**Full Search (Smart Search)**
-Runs the user's query through both the SQLite OCR index and CLIP visual similarity live. Results are tagged by match source — Visual, Text, or Both. Files matched by both sources are ranked highest.
-
-### Voice Input
-
-The search bar supports two voice modes that switch automatically:
-
-1. **Browser Speech API** — uses the browser's built-in speech recognition (requires internet for Chrome as it routes through Google's servers)
-2. **Local Whisper fallback** — if the browser speech API fails (VPN, firewall, offline), Recall falls back to recording a clip and transcribing it locally via the `/transcribe` endpoint using OpenAI Whisper running on your machine
-
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.12
-- Node.js 18+
-- Tesseract system package
-- poppler (for PDF support)
-
-**Arch Linux**
-```bash
-sudo pacman -S tesseract tesseract-data-eng tesseract-data-hin poppler
+```sh
+PYTHONPATH=backend backend/venv/bin/python -m unittest discover -s backend/tests
+npm --prefix recall-frontend run build
 ```
 
-**Mac**
-```bash
-brew install tesseract poppler
-```
-
-**Ubuntu / Debian**
-```bash
-sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin poppler-utils
-```
-
-### Install
-
-```bash
-# clone the repo
-git clone https://github.com/mishant07/Recall
-cd Recall
-
-# set up python venv
-cd backend
-python3.12 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cd ..
-
-# install frontend dependencies
-cd recall-frontend
-npm install
-cd ..
-```
-
-### Run
-
-```bash
-chmod +x start.sh
-./start.sh
-```
-
-Opens:
-- Frontend → `http://localhost:5173`
-- Backend API → `http://localhost:8000`
-- API docs → `http://localhost:8000/docs`
-
-### Docker
-
-```bash
-docker compose up --build
-```
-
-Runs on all platforms — Windows, Mac, Linux. First build downloads AI models (~1.3GB), cached forever after.
-
----
-
-## API Endpoints
-
-| Method | Route | Description |
-|---|---|---|
-| `GET` | `/` | Health check |
-| `GET` | `/pick_folder` | Opens native OS folder picker |
-| `POST` | `/index_files` | Index a folder via OCR |
-| `GET` | `/ocr_search?qry=` | Text search against OCR index |
-| `GET` | `/full_search?qry=&folder_path=` | OCR + CLIP combined search |
-| `POST` | `/upload` | Upload files (mobile) |
-| `GET` | `/upload_folder` | Get upload folder path |
-| `GET` | `/file?path=` | Serve a file for preview |
-| `POST` | `/transcribe` | Local Whisper voice transcription |
-| `DELETE` | `/delete_ocr_record` | Remove a file from the index |
-
----
-
-## Planned Improvements
-
-### Model Selection
-
-One of the biggest planned features is letting users choose which AI models power Recall based on their hardware and accuracy needs. Rather than hardcoding one model, users will be able to pick from a tiered list.
-
-**OCR Models**
-
-| Tier | Model | Speed | Accuracy | Best For |
-|---|---|---|---|---|
-| Fast | Tesseract | Very fast | Good | Clean scans, printed text |
-| Balanced | EasyOCR | Medium | Better | Real world photos, mixed languages |
-| Accurate | TrOCR (`microsoft/trocr-large-printed`) | Slow | Excellent | Printed documents |
-| Handwriting | TrOCR (`microsoft/trocr-large-handwritten`) | Slow | Excellent | Handwritten notes |
-| Best | Surya | Medium | State of the art | Full page documents, complex layouts |
-
-**Visual / Object Recognition Models (CLIP variants)**
-
-| Tier | Model | Size | Accuracy | Best For |
-|---|---|---|---|---|
-| Fast | `clip-vit-base-patch32` | 600MB | Good | General use, fast machines |
-| Balanced | `clip-vit-base-patch16` | 600MB | Better | Better detail recognition |
-| Accurate | `siglip-base-patch16-224` | 600MB | Better rejection of non-matches | Document + object search |
-| Best | `clip-vit-large-patch14` | 1.7GB | Best | High accuracy, needs good hardware |
-
-Users will be able to set their preferred models via a settings panel in the UI. The backend will load whichever model is configured on startup.
-
-### Other Planned Features
-
-- **Re-index on file change** — watchdog observer already implemented, needs wiring to the API
-- **Multi-folder support** — index multiple folders and search across all of them
-- **Confidence score display** — show match percentage on each result card
-- **Search history** — remember recent queries
-- **Hindi / regional language OCR** — improve accuracy for Indian documents specifically
-- **Fine-tuned CLIP** — fine-tune on Indian document types (Aadhaar, PAN, passbook) for better classification accuracy
-- **Progressive indexing** — show real-time progress per file during indexing instead of waiting for the whole folder
-- **PyInstaller build** — single executable for non-technical users, no Docker required
-
----
+</details>
