@@ -1,6 +1,6 @@
 # Recall
 
-**Find the file you remember, not just the filename.**
+> An offline, privacy-first universal file search engine. Find anything across your documents and images using text search, AI-powered visual recognition, and voice input — all running locally on your machines
 
 Recall is a local desktop search app for PDFs, scans, screenshots, and photos. Pick a folder, search by a phrase you remember, and preview the result without opening a pile of files.
 
