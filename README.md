@@ -4,19 +4,21 @@ Recall is a local desktop search app for PDFs, scans, screenshots, and photos. P
 
 [Product site](https://recall.alok.quest/) ([Vercel mirror](https://recall-desktop.vercel.app/)) · [Windows x64 installer (.exe)](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-Setup-x64.exe) · [Linux x86_64 Flatpak](https://github.com/alok-psr/RECALL-alok/releases/download/v1.0.0-beta.3/Recall-linux-x86_64.flatpak) · [Run from source](docs/desktop.md) · [How search works](#how-search-works) · [Development](#development)
 
-## Screenshots and demo
+## Screenshots
 
-**Search the contents of your files**
+**Search inside a PDF.** Recall finds “kingfisher” and previews the matching document without leaving the app.
 
-![Recall desktop interface showing local document search results](website/public/search.webp)
+![Recall search results for kingfisher with the matching PDF open in the preview pane](docs/images/recall-workspace.webp)
 
-**See Recall in action**
+**Index a folder.** Track indexing progress and browse files as they become available.
 
-[![Recall quick-start preview showing the search workflow](docs/media/recall-product-preview.webp)](docs/media/recall-product-trailer-narrated.mp4?raw=true)
+![Recall indexing a local folder, with a progress bar and the first file already visible](docs/images/recall-folder-indexing.webp)
+
+## Demo
 
 [Watch the 31-second demo](docs/media/recall-product-trailer-narrated.mp4?raw=true) · [Watch the full walkthrough](docs/media/Recall-offline-demo.mp4?raw=true)
 
-The demo shows folder indexing, text search inside a scanned PDF, and visual search with the optional CLIP model. The desktop beta includes text and OCR search; it does not bundle CLIP.
+The demo also shows optional CLIP visual search. The desktop beta includes text and OCR search; it does not bundle CLIP.
 
 ## Try it
 
